@@ -10,8 +10,8 @@ Q := $(if $(filter 1,$(V)),,@)
 OS := $(shell uname -s)
 PLATFORM := posix
 PKG_CONFIG ?= pkg-config
-CFLAGS ?= -O2 -Wall -Wextra -std=gnu11
-CPPFLAGS += -I. -I$(BUILD_DIR) $(shell $(PKG_CONFIG) --cflags librustyaxe librrprotocol glib-2.0)
+CFLAGS ?= -O2 -Wall -Wextra -std=gnu2x -D_GNU_SOURCE
+CPPFLAGS += -I$(BUILD_DIR) -idirafter . $(shell $(PKG_CONFIG) --cflags librustyaxe librrprotocol glib-2.0)
 MEDIA_CFLAGS = $(CPPFLAGS) $(CFLAGS)
 MEDIA_LDFLAGS = $(LDFLAGS) $(shell $(PKG_CONFIG) --libs librrprotocol librustyaxe glib-2.0) -lm
 LIB_LDFLAGS = -shared
@@ -38,9 +38,6 @@ check-deps:
 $(BUILD_HEADERS):
 	@mkdir -p $(dir $@)
 	@printf '/* Standalone receiver bridge build options. */\n#pragma once\n' > $@
-
-$(BUILD_DIR)/rrbridge/%.o: $(BUILD_HEADERS)
-$(BUILD_DIR)/rrsdr/%.o: $(BUILD_HEADERS)
 
 install: all
 	@install -Dm755 bin/rrbridge "$(DESTDIR)$(LIBEXECDIR)/rrbridge"
