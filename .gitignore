@@ -1,0 +1,14 @@
+/build/
+/bin/
+/ext/
+/third_party/
+*.o
+*.d
+*.so
+*.a
+compile_commands.json
+.debs/
+debian/.debhelper/
+debian/files
+debian/*.substvars
+debian/rustyrig-rrbridge/

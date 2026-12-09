@@ -1,0 +1,16 @@
+Source: rustyrig-rrbridge
+Section: hamradio
+Priority: optional
+Maintainer: Pripyat Automations <dangerousdevices@istabpeople.com>
+Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.0-1), librustyaxe-dev (>= 0.2.7), rustyrig-dev (>= 1.0.8), libglib2.0-dev, libcurl4-openssl-dev, librtlsdr-dev, libliquid-dev, libfftw3-dev
+Standards-Version: 4.7.2
+Homepage: https://github.com/PripyatAutomations/rustyrig-rrbridge
+
+Package: rustyrig-rrbridge
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: ffmpeg, libopus0
+Description: RustyRig SDR transport bridge and receiver modules
+ Native receiver transports for KiwiSDR, OpenWebRX, rtl_tcp, SpyServer,
+ FM-DX, NovaSDR and UberSDR, plus RTL-SDR local device support.
+ Installed independently of the RustyRig client and server.

@@ -1,0 +1,6 @@
+rustyrig-rrbridge (1.0.8) testing; urgency=medium
+
+  * Split SDR transport bridge, receiver modules, and RTL-SDR helper into
+    a standalone source package using installed RustyRig development SDK.
+
+ -- Pripyat Automations <dangerousdevices@istabpeople.com>  Tue, 08 Dec 2026 12:00:00 -0500

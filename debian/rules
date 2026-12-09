@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) all USE_RTLSDR=true
+
+override_dh_auto_test:
+	:
+
+override_dh_auto_clean:
+	$(MAKE) clean
+
+override_dh_auto_install:
+	$(MAKE) install USE_RTLSDR=true DESTDIR=$(CURDIR)/debian/rustyrig-rrbridge
