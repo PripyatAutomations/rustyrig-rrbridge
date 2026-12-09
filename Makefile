@@ -11,7 +11,7 @@ OS := $(shell uname -s)
 PLATFORM := posix
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -Wall -Wextra -std=gnu2x -D_GNU_SOURCE
-CPPFLAGS += -I$(BUILD_DIR) -idirafter . $(shell $(PKG_CONFIG) --cflags librustyaxe librrprotocol glib-2.0)
+CPPFLAGS += -I$(BUILD_DIR) -idirafter . $(shell $(PKG_CONFIG) --cflags librustyaxe librrprotocol glib-2.0 rustyrig-worker)
 MEDIA_CFLAGS = $(CPPFLAGS) $(CFLAGS)
 MEDIA_LDFLAGS = $(LDFLAGS) $(shell $(PKG_CONFIG) --libs librrprotocol librustyaxe glib-2.0) -lm
 LIB_LDFLAGS = -shared
@@ -33,7 +33,7 @@ include rrsdr/rules.mk
 all: check-deps $(BUILD_HEADERS) $(bins)
 
 check-deps:
-	@$(PKG_CONFIG) --exists librustyaxe librrprotocol glib-2.0 || { echo 'Missing RustyRig SDK (librustyaxe-dev, librrprotocol-dev, rustyrig-dev)' >&2; exit 1; }
+	@$(PKG_CONFIG) --exists librustyaxe librrprotocol glib-2.0 rustyrig-worker || { echo 'Missing RustyRig SDK (librustyaxe-dev, librrprotocol-dev, rustyrig-dev)' >&2; exit 1; }
 
 $(BUILD_HEADERS):
 	@mkdir -p $(dir $@)
@@ -49,6 +49,8 @@ ifeq ($(USE_RTLSDR),true)
 	install -Dm644 packaging/60-rustyrig-rtl-sdr.rules "$(DESTDIR)$(PREFIX)/lib/udev/rules.d/60-rustyrig-rtl-sdr.rules"
 	install -Dm644 packaging/rtl-sdr-blacklist.conf "$(DESTDIR)$(PREFIX)/lib/modprobe.d/rustyrig-rtl-sdr.conf"
 endif
+
+test: check-rrbridge-native test-rrbridge-iq-audio test-rrbridge-startup
 
 clean:
 	rm -rf $(BUILD_DIR) bin
