@@ -2,7 +2,7 @@ Source: rustyrig-rrbridge
 Section: hamradio
 Priority: optional
 Maintainer: Pripyat Automations <dangerousdevices@istabpeople.com>
-Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.0-1), librustyaxe-dev (>= 0.2.7), rustyrig-dev (>= 1.0.8), libglib2.0-dev, libcurl4-openssl-dev, librtlsdr-dev, libliquid-dev, libfftw3-dev
+Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.6-1), librustyaxe-dev (>= 0.2.7), rustyrig-dev (>= 1.1.3), libglib2.0-dev, libcurl4-openssl-dev, librtlsdr-dev, libliquid-dev, libfftw3-dev
 Standards-Version: 4.7.2
 Homepage: https://github.com/PripyatAutomations/rustyrig-rrbridge
 
