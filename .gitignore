@@ -12,3 +12,17 @@ debian/.debhelper/
 debian/files
 debian/*.substvars
 debian/rustyrig-rrbridge/
+
+# Generated Debian and build output (keep source packaging metadata tracked).
+/debian/debhelper-build-stamp
+/debian/*.log
+/debian/*.debhelper
+/debian/tmp/
+/debian/*-dbgsym/
+*.deb
+*.udeb
+*.ddeb
+*.buildinfo
+*.changes
+__pycache__/
+*.py[cod]
