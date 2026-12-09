@@ -55,3 +55,10 @@ endif
 
 clean:
 	rm -rf $(BUILD_DIR) bin
+
+# rrpk builds every source repository through the same entry points.
+.PHONY: world deb
+world: all
+
+deb:
+	dpkg-buildpackage -us -uc -b -j$(or $(DEB_BUILD_JOBS),4)
