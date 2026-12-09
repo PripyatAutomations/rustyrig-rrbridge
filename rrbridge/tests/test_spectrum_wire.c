@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // See doc/LICENSE for the full GNU General Public License version 2 text.
 // RustyRig RF network-wire roundtrip regression (GPL-2.0-only).
-// cc -std=gnu23 -I. rrbridge/tests/test_spectrum_wire.c -o /tmp/rr-rf-wire && /tmp/rr-rf-wire
+// cc -std=gnu23 rrbridge/tests/test_spectrum_wire.c $(pkg-config --cflags --libs librrprotocol) -o /tmp/rr-rf-wire && /tmp/rr-rf-wire
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include <rrbridge/spectrum.wire.h>
+#include <librrprotocol/bridge.spectrum.wire.h>
 int main(void) {
    rr_bridge_spectrum_row source = {.magic = RR_BRIDGE_SPECTRUM_MAGIC,
                                     .version = 1,
