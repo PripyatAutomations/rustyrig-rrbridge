@@ -12,14 +12,18 @@ void Log(logpriority_t priority, const char *subsys, const char *fmt, ...) {
 long long mono_us(void) { return 123456LL; }
 static int16_t received[8192];
 static size_t received_n, receive_calls, max_packet;
-static void sample(void *unused, const int16_t *pcm, size_t frames, unsigned rate) {
+static void sample(void *unused, const int16_t *pcm, size_t frames, unsigned rate, unsigned channels) {
    (void)unused;
-   assert(rate == FMDX_RATE && received_n + frames <= G_N_ELEMENTS(received));
-   assert(frames <= RRP_BRIDGE_MEDIA_SAMPLES);
-   if (frames > max_packet) max_packet = frames;
+   assert(rate == 48000 && channels == 2);
+   const size_t count = frames * channels;
+   assert(received_n + count <= G_N_ELEMENTS(received));
+   assert(count <= RRP_BRIDGE_MEDIA_SAMPLES);
+   if (count > max_packet) {
+      max_packet = count;
+   }
    receive_calls++;
-   memcpy(received + received_n, pcm, frames * sizeof(*pcm));
-   received_n += frames;
+   memcpy(received + received_n, pcm, count * sizeof(*pcm));
+   received_n += count;
 }
 int main(void) {
    int p[2];
@@ -44,15 +48,16 @@ int main(void) {
    assert(pipe(p)==0);
    assert(fcntl(p[0], F_SETFL, O_NONBLOCK)==0);
    r.decoder_in=-1; r.decoder_out=p[0];
-   r.host.audio_pcm16=sample;
+   r.host.user = &r;
+   rrp_sdr_host_set_pcm16_format(&r, sample);
    uint8_t head[]={1};
    assert(write(p[1],head,sizeof(head))==1);
    pcm_poll(&r);
-   assert(r.pcm_tail_valid && received_n==0);
+   assert(r.pcm_tail_used == 1 && received_n == 0 && r.pcm_used == 0);
    uint8_t tail[]={2,3,4};
    assert(write(p[1],tail,sizeof(tail))==3);
    pcm_poll(&r);
-   assert(!r.pcm_tail_valid && received_n==0 && r.pcm_used==2);
+   assert(!r.pcm_tail_used && received_n == 0 && r.pcm_used == 2);
    assert(r.pcm_queue[0]==0x0201 && r.pcm_queue[1]==0x0403);
    /* A burst must not reach the downstream mixer all at once. */
    int16_t zeros[FMDX_PCM_PREFILL]={0};
@@ -89,6 +94,7 @@ int main(void) {
    pcm_poll(&broken);
    assert(broken.failed && broken.reconnect_requested);
    close(p[0]);
-   puts("PASS: FM-DX decoder queue, partial PCM, 4096->2048 packetization, stalled receive detection, decoder EOF recovery");
+   rrp_sdr_host_set_pcm16_format(NULL, NULL);
+   puts("PASS: FM-DX stereo PCM queue, partial frames, packetization, stalled receive detection, decoder EOF recovery");
    return 0;
 }
