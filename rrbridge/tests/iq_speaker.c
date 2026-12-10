@@ -7,7 +7,8 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include "../../rrclient/audio.engine.c"
+#include <librustyrig/audio.engine.h>
+#include <stdlib.h>
 
 #define RF_RATE 240000u
 #define RF_CENTER UINT64_C(100012500)
@@ -18,8 +19,38 @@ static void put16(uint8_t *p, int16_t n) {
    p[0] = (uint8_t)u;
    p[1] = (uint8_t)(u >> 8);
 }
+typedef struct {
+   GMutex lock;
+   GCond ready;
+   bool heard;
+   long left, right;
+} speaker_check_t;
+
+static void speaker_output(const int16_t *speaker, size_t frames, void *user) {
+   speaker_check_t *check = user;
+   long left = 0, right = 0;
+   assert(frames == 320);
+   for (size_t j = 0; j < frames; j++) {
+      left += labs(speaker[2 * j]);
+      right += labs(speaker[2 * j + 1]);
+      assert(speaker[2 * j] == speaker[2 * j + 1]);
+   }
+   if (left <= 320 * 100) {
+      return;
+   }
+   g_mutex_lock(&check->lock);
+   check->left = left;
+   check->right = right;
+   check->heard = true;
+   g_cond_signal(&check->ready);
+   g_mutex_unlock(&check->lock);
+}
+
 int main(void) {
-   rr_audio_engine_t *mix = rr_audio_engine_new(NULL, NULL);
+   speaker_check_t check = {0};
+   g_mutex_init(&check.lock);
+   g_cond_init(&check.ready);
+   rr_audio_engine_t *mix = rr_audio_engine_new(speaker_output, &check);
    assert(mix && rr_audio_engine_add_stream(mix, "local.sdr.A"));
    rr_bridge_iq_dsp_t dsp = {0};
    assert(rr_bridge_iq_dsp_configure(&dsp, RF_RATE, RF_CENTER, VFO_HZ, "AM"));
@@ -46,19 +77,20 @@ int main(void) {
          assert(rr_audio_engine_push(mix, "local.sdr.A", mono, n));
       }
    }
-   int16_t speaker[AUDIO_BLOCK * 2] = {0};
-   bool active = false;
-   tick(mix, speaker, &active);
-   assert(active);
-   long left_energy = 0, right_energy = 0;
-   for (unsigned j = 0; j < AUDIO_BLOCK; j++) {
-      left_energy += labs(speaker[2 * j]);
-      right_energy += labs(speaker[2 * j + 1]);
-      assert(speaker[2 * j] == speaker[2 * j + 1]);
+   assert(rr_audio_engine_start(mix));
+   g_mutex_lock(&check.lock);
+   gint64 deadline = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
+   while (!check.heard && g_cond_wait_until(&check.ready, &check.lock, deadline)) {
    }
-   printf("speaker AM left=%ld right=%ld\n", left_energy, right_energy);
-   assert(left_energy > 320 * 100 && right_energy == left_energy);
+   bool heard = check.heard;
+   g_mutex_unlock(&check.lock);
+   rr_audio_engine_stop(mix);
+   assert(heard);
+   printf("speaker AM left=%ld right=%ld\n", check.left, check.right);
+   assert(check.left > 320 * 100 && check.right == check.left);
    rr_audio_engine_free(mix);
+   g_cond_clear(&check.ready);
+   g_mutex_clear(&check.lock);
    puts("PASS: native receiver IQ reaches both speaker mixer channels");
    return 0;
 }

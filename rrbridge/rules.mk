@@ -103,7 +103,7 @@ test-rrbridge-iq-audio: ${librrprotocol}
 	$(Q)${CC} ${MEDIA_CFLAGS} -Wall -Wextra -I. -o ${BUILD_DIR}/rrbridge/test.iq_audio rrbridge/tests/iq_audio.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lm ${MEDIA_LDFLAGS}
 	@${BUILD_DIR}/rrbridge/test.iq_audio
 	@echo "[link] $@"
-	$(Q)${CC} ${MEDIA_CFLAGS} -Wall -Wextra -I. -o ${BUILD_DIR}/rrbridge/test.iq_speaker rrbridge/tests/iq_speaker.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lm ${MEDIA_LDFLAGS}
+	$(Q)${CC} ${MEDIA_CFLAGS} -Wall -Wextra -I. -o ${BUILD_DIR}/rrbridge/test.iq_speaker rrbridge/tests/iq_speaker.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol $(shell pkg-config --cflags --libs librustyrig glib-2.0) -lm ${MEDIA_LDFLAGS}
 	@${BUILD_DIR}/rrbridge/test.iq_speaker
 
 # Bridge host uses the same named-section parser as rrserver (one source of truth).
