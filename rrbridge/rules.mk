@@ -95,6 +95,13 @@ test-rrbridge-openwebrx:
 	$(Q)${CC} ${MEDIA_CFLAGS} -Wno-unknown-warning-option -Wall -Wextra $(RR_WARNING_FLAGS) -I. -o ${BUILD_DIR}/rrbridge/test.openwebrx rrbridge/module.openwebrx.c rrbridge/tests/openwebrx.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
 	@${BUILD_DIR}/rrbridge/test.openwebrx
 
+# Native FM-DX decoder and stereo frame-boundary tests (no live receiver).
+.PHONY: test-rrbridge-fmdx
+test-rrbridge-fmdx:
+	@mkdir -p ${BUILD_DIR}/rrbridge
+	$(Q)${CC} ${MEDIA_CFLAGS} -I. $(shell $(PKG_CONFIG) --cflags libcurl) -o ${BUILD_DIR}/rrbridge/test.fmdx rrbridge/tests/fmdx_audio.c ${MEDIA_LDFLAGS} $(shell $(PKG_CONFIG) --libs libcurl)
+	@${BUILD_DIR}/rrbridge/test.fmdx
+
 # Real-tone IQ decoding and speaker-mixer integration, no SDR hardware needed.
 .PHONY: test-rrbridge-iq-audio
 test-rrbridge-iq-audio: ${librrprotocol}
