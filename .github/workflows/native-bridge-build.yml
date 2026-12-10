@@ -62,6 +62,16 @@ jobs:
           RRPK_CI_EPHEMERAL=1 bash tools/ci-debian-install-env.sh
           ./packaging/build-debs.sh --with-client -j2
       - name: Test native receiver bridges, FM-DX stereo PCM and startup
+        env:
+          # CI must not query public SDR directories. Local HTTP fixtures bypass proxy.
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          ALL_PROXY: http://127.0.0.1:9
+          http_proxy: http://127.0.0.1:9
+          https_proxy: http://127.0.0.1:9
+          all_proxy: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,::1
+          no_proxy: localhost,127.0.0.1,::1
         run: |
           cd rrpk/src/rustyrig-rrbridge
           make test
