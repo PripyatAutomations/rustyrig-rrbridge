@@ -162,10 +162,10 @@ static void bridge_flush_logs(void) {
  * accepts <=2048 samples per record; decoders such as FFmpeg, Opus and
  * OpenWebRX can legally hand us much bigger bursts. Packetize HERE so
  * oversized valid audio never becomes a fatal worker error. */
-static void audio(void *user, const int16_t *samples, size_t count, unsigned rate) {
+static void audio_format(void *user, const int16_t *samples, size_t count, unsigned rate, unsigned channels) {
    struct bridge_host *host = user;
    if (!host || !samples || !count) return;
-   if (rate < 8000 || rate > 48000) {
+   if (rate < 8000 || rate > 48000 || (channels != 1 && channels != 2)) {
       host->stats_errors++;
       Log(LOG_WARN,"rrbridge.audio","driver=%s bridge=%s unsupported PCM rate=%u Hz",
           host->driver,host->name,rate);
@@ -173,9 +173,9 @@ static void audio(void *user, const int16_t *samples, size_t count, unsigned rat
       return;
    }
    for (size_t offset = 0; offset < count; ) {
-      const size_t length = count - offset > RRP_BRIDGE_MEDIA_SAMPLES ?
-         RRP_BRIDGE_MEDIA_SAMPLES : count - offset;
-      const int sent = rrp_bridge_media_send(RRP_BRIDGE_MEDIA_FD, samples + offset, length, rate);
+      const size_t limit = RRP_BRIDGE_MEDIA_SAMPLES / channels;
+      const size_t length = count - offset > limit ? limit : count - offset;
+      const int sent = rrp_bridge_media_send_format(RRP_BRIDGE_MEDIA_FD, samples + offset * channels, length, rate, channels);
       if (sent < 0) {
          const int saved_errno = errno;
          host->stats_errors++;
@@ -189,7 +189,7 @@ static void audio(void *user, const int16_t *samples, size_t count, unsigned rat
       if (sent == 0) {
          /* Backpressure is an expected lossy-media condition, not a
           * closed worker. Do not falsely count dropped frames as sent. */
-         host->pcm_ipc_dropped_samples += length;
+         host->pcm_ipc_dropped_samples += length * channels;
          uint64_t now = mono_us();
          if (!host->pcm_ipc_drop_report_at || now - host->pcm_ipc_drop_report_at >= UINT64_C(5000000)) {
             Log(LOG_WARN, "rrbridge.audio", "driver=%s bridge=%s PCM IPC backpressure: cumulative dropped samples=%llu rate=%u",
@@ -200,18 +200,22 @@ static void audio(void *user, const int16_t *samples, size_t count, unsigned rat
          continue;
       }
       host->stats_pcm_frames++;
-      host->stats_pcm_bytes += length * sizeof(*samples);
+      host->stats_pcm_bytes += length * channels * sizeof(*samples);
       if (!host->pcm_flowing) {
          host->pcm_flowing = true;
          host->first_media_us = mono_us();
          Log(LOG_INFO,"rrbridge.audio",
-             "driver=%s bridge=%s PCM audio flow started rate=%u Hz samples=%zu first-frame-after-ready=%llums",
-             host->driver,host->name,rate,length,
+             "driver=%s bridge=%s PCM audio flow started rate=%u Hz channels=%u frames=%zu first-frame-after-ready=%llums",
+             host->driver,host->name,rate,channels,length,
              (unsigned long long)(host->media_ready_since && host->first_media_us>=host->media_ready_since
                  ? (host->first_media_us-host->media_ready_since)/1000 : 0));
       }
       offset += length;
    }
+}
+
+static void audio(void *user, const int16_t *samples, size_t count, unsigned rate) {
+   audio_format(user, samples, count, rate, 1);
 }
 
 /* FD6 is lossy RF data only. Never stall control or audio for a slow
@@ -486,6 +490,12 @@ int main(int argc, char **argv) {
    struct bridge_host host = {.name = name, .driver = driver_name};
    rrp_sdr_host_t callbacks = {
       .audio_pcm16 = audio, .iq = iq, .metadata = metadata, .status = status, .state = state, .complete = complete, .setting = setting, .user = &host};
+   /* Only an explicitly capable parent receives the versioned stereo
+    * records. Older clients and server speech transports get mono. */
+   const char *stereo = rrp_bridge_config_get(name, "media.stereo");
+   if (stereo && !strcmp(stereo, "true")) {
+      rrp_sdr_host_set_pcm16_format(&host, audio_format);
+   }
    const rrp_sdr_driver_t *driver = rrp_sdr_find(driver_name);
    void *instance = driver ? driver->create(&callbacks) : NULL;
    host.api = driver;
@@ -668,6 +678,7 @@ finished:
           "bridge=%s driver=%s shutdown complete result=%s",
           name,driver_name,host.failed || !ok?"failed":"success");
    }
+   rrp_sdr_host_set_pcm16_format(NULL, NULL);
    rr_unload_module(module);
    cfg_fini();
 
