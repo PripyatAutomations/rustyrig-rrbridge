@@ -1,0 +1,72 @@
+name: Native receiver bridge integration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-bridge-build.yml'
+      - 'rrbridge/**'
+      - 'rrsdr/**'
+      - 'Makefile'
+      - 'debian/**'
+      - 'packaging/**'
+  pull_request:
+    paths:
+      - 'rrbridge/**'
+      - 'rrsdr/**'
+      - 'Makefile'
+      - 'debian/**'
+      - 'packaging/**'
+      - '.github/workflows/native-bridge-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-bridge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      DEB_BUILD_OPTIONS: parallel=2
+      RRPK_SOURCES_UPDATED: '1'
+      WITH_SSTV: 'no'
+    steps:
+      - name: Bootstrap build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git bash make coreutils udev
+          printf 'APT::Get::Assume-Yes "true";\nAPT::Get::AllowUnauthenticated "false";\n' > /etc/apt/apt.conf.d/99rrpk-ci
+      - uses: actions/checkout@v5
+        with:
+          path: bridge-under-test
+          persist-credentials: false
+      - name: Assemble latest shared SDK with this exact bridge
+        run: |
+          git clone --depth 1 --branch master https://github.com/PripyatAutomations/rrpk.git rrpk
+          cd rrpk
+          ./tools/fetch-all.sh --with-client -j2
+          rm -rf src/rustyrig-rrbridge
+          cp -a ../bridge-under-test src/rustyrig-rrbridge
+          git -C src/rustyrig-rrbridge rev-parse HEAD
+      - name: Install client/bridge native build dependencies
+        run: cd rrpk && ./install-deps.sh --with-client -j2
+      - name: Prepare disposable installation and build shared SDK
+        run: |
+          cd rrpk
+          RRPK_CI_EPHEMERAL=1 bash tools/ci-debian-install-env.sh
+          ./packaging/build-debs.sh --with-client -j2
+      - name: Test native receiver bridges, FM-DX stereo PCM and startup
+        run: |
+          cd rrpk/src/rustyrig-rrbridge
+          make test
+      - name: Check installed bridge packages
+        run: |
+          test -x rrpk/src/rustyrig-rrbridge/bin/rrbridge
+          test -f rrpk/src/rustyrig-rrbridge/bin/rrbridge-fmdx.so
+          find rrpk/deb -name '*rrbridge*.deb' -print
