@@ -26,8 +26,8 @@
 #include <sys/wait.h>
 extern char **environ;
 
-#define FMDX_RATE 16000u
-#define FMDX_PCM_TICK 320u
+#define FMDX_RATE 48000u
+#define FMDX_PCM_TICK (FMDX_RATE / 50u) /* 20 ms */
 #define FMDX_PCM_PREFILL (FMDX_RATE * 400u / 1000u)
 #define FMDX_PCM_CAPACITY (FMDX_RATE * 3u)
 #define FMDX_MIN_HZ UINT64_C(65000000)
@@ -246,7 +246,7 @@ static bool decoder_start(fmdx_receiver *r) {
    /* posix_spawnp takes mutable argv pointers. Keep the argument text
     * writable instead of discarding string-literal const qualifiers. */
    char words[][16] = {"ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-      "-f", "mp3", "-i", "pipe:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"};
+      "-f", "mp3", "-i", "pipe:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"};
    char *args[G_N_ELEMENTS(words) + 1u];
    for (size_t i = 0; i < G_N_ELEMENTS(words); i++) args[i] = words[i];
    args[G_N_ELEMENTS(words)] = NULL;
