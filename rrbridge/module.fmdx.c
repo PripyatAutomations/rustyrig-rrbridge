@@ -27,9 +27,11 @@
 extern char **environ;
 
 #define FMDX_RATE 48000u
-#define FMDX_PCM_TICK (FMDX_RATE / 50u) /* 20 ms */
-#define FMDX_PCM_PREFILL (FMDX_RATE * 400u / 1000u)
-#define FMDX_PCM_CAPACITY (FMDX_RATE * 3u)
+#define FMDX_CHANNELS 2u
+/* Queue lengths are interleaved samples, always whole stereo frames. */
+#define FMDX_PCM_TICK (FMDX_RATE * FMDX_CHANNELS / 50u) /* 20 ms */
+#define FMDX_PCM_PREFILL (FMDX_RATE * FMDX_CHANNELS * 400u / 1000u)
+#define FMDX_PCM_CAPACITY (FMDX_RATE * FMDX_CHANNELS * 3u)
 #define FMDX_MIN_HZ UINT64_C(65000000)
 #define FMDX_MAX_HZ UINT64_C(110000000)
 #define FMDX_MAX_FRAME (256u * 1024u)
@@ -59,8 +61,8 @@ typedef struct {
    pid_t decoder_pid;
    uint8_t pending[FMDX_PENDING_MAX];
    size_t pending_pos, pending_len;
-   bool pcm_tail_valid;
-   uint8_t pcm_tail;
+   uint8_t pcm_tail[4];
+   size_t pcm_tail_used;
    uint64_t dropped_packets, backpressure_warned;
    int16_t pcm_queue[FMDX_PCM_CAPACITY];
    size_t pcm_head, pcm_used;
@@ -211,7 +213,7 @@ static void mark_offline(fmdx_receiver *r, const char *why) {
 }
 static void decoder_stop(fmdx_receiver *r) {
    r->pending_pos = r->pending_len = 0;
-   r->pcm_tail_valid = false;
+   r->pcm_tail_used = 0;
    r->pcm_head = r->pcm_used = 0;
    r->pcm_due = r->pcm_report_at = 0;
    r->pcm_emitted = r->pcm_dropped = r->pcm_underruns = 0;
@@ -246,7 +248,7 @@ static bool decoder_start(fmdx_receiver *r) {
    /* posix_spawnp takes mutable argv pointers. Keep the argument text
     * writable instead of discarding string-literal const qualifiers. */
    char words[][16] = {"ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-      "-f", "mp3", "-i", "pipe:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"};
+      "-f", "mp3", "-i", "pipe:0", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"};
    char *args[G_N_ELEMENTS(words) + 1u];
    for (size_t i = 0; i < G_N_ELEMENTS(words); i++) args[i] = words[i];
    args[G_N_ELEMENTS(words)] = NULL;
@@ -308,24 +310,30 @@ static void decoder_queue(fmdx_receiver *r, const uint8_t *data, size_t len) {
 /* Keep the same transport packet size as every other rrbridge driver.
  * This helper is also exercised by rrbridge/tests/fmdx_audio.c. */
 static void fmdx_pcm_emit(fmdx_receiver *r, const int16_t *pcm, size_t samples) {
-   if (!r->host.audio_pcm16) return;
+   if (!pcm || samples % FMDX_CHANNELS) {
+      return;
+   }
    for (size_t offset = 0; offset < samples; ) {
       const size_t count = MIN(samples - offset, (size_t)RRP_BRIDGE_MEDIA_SAMPLES);
-      r->host.audio_pcm16(r->host.user, pcm + offset, count, FMDX_RATE);
+      rrp_sdr_host_emit_pcm16_format(&r->host, pcm + offset, count / FMDX_CHANNELS, FMDX_RATE, FMDX_CHANNELS);
       offset += count;
    }
 }
-/* Decoders and WebSockets deliver bursts, while the RX mixer consumes
- * fixed 20 ms blocks. Buffer on this side of IPC, not in the mixer. */
+/* Drop whole stereo frames on overflow; never swap L/R alignment. */
 static void pcm_enqueue(fmdx_receiver *r, const int16_t *pcm, size_t count) {
-   for (size_t i = 0; i < count; i++) {
+   if (count % FMDX_CHANNELS) {
+      return;
+   }
+   for (size_t i = 0; i < count; i += FMDX_CHANNELS) {
       if (r->pcm_used == FMDX_PCM_CAPACITY) {
-         r->pcm_head = (r->pcm_head + 1) % FMDX_PCM_CAPACITY;
-         r->pcm_used--;
-         r->pcm_dropped++;
+         r->pcm_head = (r->pcm_head + FMDX_CHANNELS) % FMDX_PCM_CAPACITY;
+         r->pcm_used -= FMDX_CHANNELS;
+         r->pcm_dropped += FMDX_CHANNELS;
       }
-      r->pcm_queue[(r->pcm_head + r->pcm_used) % FMDX_PCM_CAPACITY] = pcm[i];
-      r->pcm_used++;
+      for (unsigned ch = 0; ch < FMDX_CHANNELS; ch++) {
+         r->pcm_queue[(r->pcm_head + r->pcm_used) % FMDX_PCM_CAPACITY] = pcm[i + ch];
+         r->pcm_used++;
+      }
    }
 }
 static void pcm_playout(fmdx_receiver *r, uint64_t now) {
@@ -363,7 +371,7 @@ static void pcm_playout(fmdx_receiver *r, uint64_t now) {
 }
 static void pcm_poll(fmdx_receiver *r) {
    if (r->decoder_out < 0) return;
-   int16_t pcm[4096];
+   uint8_t pcm[8192];
    for (unsigned i = 0; i < 8; ++i) {
       ssize_t got = read(r->decoder_out, pcm, sizeof(pcm));
       if (got <= 0) {
@@ -373,28 +381,18 @@ static void pcm_poll(fmdx_receiver *r) {
          }
          return;
       }
-      /* Pipe reads may split a 16-bit PCM sample on any byte boundary. */
-      uint8_t *raw = (uint8_t *)pcm;
-      size_t bytes = (size_t)got, start = 0;
-      if (r->pcm_tail_valid) {
-         int16_t sample = (int16_t)((unsigned)r->pcm_tail | ((unsigned)raw[0] << 8));
-         pcm_enqueue(r, &sample, 1);
-         r->pcm_tail_valid = false;
-         start = 1;
-      }
-      size_t even = (bytes - start) & ~(size_t)1;
-      if (even && r->host.audio_pcm16) {
-         /* The local rrbridge PCM channel has a hard per-message ceiling.
-          * FFmpeg's nonblocking pipe may return 4096+ samples at once.
-          * Sending the whole read previously made bridge.media_send() fail
-          * (count > RRP_BRIDGE_MEDIA_SAMPLES), terminating the receiver
-          * immediately after its first successful audio frame. */
-         if (start) memmove(pcm, raw + start, even);
-         pcm_enqueue(r, pcm, even / sizeof(int16_t));
-      }
-      if (start + even < bytes) {
-         r->pcm_tail = raw[start + even];
-         r->pcm_tail_valid = true;
+      /* Pipe reads may end at any byte, including between L and R.
+       * Decode little-endian complete stereo frames only. */
+      for (size_t off = 0; off < (size_t)got; off++) {
+         r->pcm_tail[r->pcm_tail_used++] = pcm[off];
+         if (r->pcm_tail_used == sizeof(r->pcm_tail)) {
+            int16_t pair[2] = {
+               (int16_t)((uint16_t)r->pcm_tail[0] | ((uint16_t)r->pcm_tail[1] << 8)),
+               (int16_t)((uint16_t)r->pcm_tail[2] | ((uint16_t)r->pcm_tail[3] << 8))
+            };
+            pcm_enqueue(r, pair, G_N_ELEMENTS(pair));
+            r->pcm_tail_used = 0;
+         }
       }
       r->pcm_bytes += (uint64_t)got;
       r->last_audio = mono_us();
@@ -405,7 +403,7 @@ static void pcm_poll(fmdx_receiver *r) {
          r->attempts = 0;
          r->terminal_reported = false;
          if (r->host.state) r->host.state(r->host.user, true, r->hz, "WFM");
-         report(r, "FM-DX receiver online (16 kHz mono decoded MP3)");
+         report(r, "FM-DX receiver online (48 kHz stereo decoded MP3)");
       }
    }
 }
