@@ -102,6 +102,22 @@ test-rrbridge-fmdx:
 	$(Q)${CC} ${MEDIA_CFLAGS} -I. $(shell $(PKG_CONFIG) --cflags libcurl) -o ${BUILD_DIR}/rrbridge/test.fmdx rrbridge/tests/fmdx_audio.c ${MEDIA_LDFLAGS} $(shell $(PKG_CONFIG) --libs libcurl)
 	@${BUILD_DIR}/rrbridge/test.fmdx
 
+# Real MP3 decode, separate L/R tones, native 48 kHz stereo, no network.
+.PHONY: test-rrbridge-fmdx-mp3
+test-rrbridge-fmdx-mp3:
+	@if command -v ffmpeg >/dev/null 2>&1; then \
+		mkdir -p ${BUILD_DIR}/rrbridge; \
+		ffmpeg -nostdin -hide_banner -loglevel error -y \
+			-f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=1' \
+			-f lavfi -i 'sine=frequency=3000:sample_rate=48000:duration=1' \
+			-filter_complex '[0:a][1:a]amerge=inputs=2' -ac 2 -ar 48000 \
+			-c:a libmp3lame -b:a 192k ${BUILD_DIR}/rrbridge/test.fmdx.mp3 || exit 1; \
+		${CC} ${MEDIA_CFLAGS} -I. $(shell $(PKG_CONFIG) --cflags libcurl) \
+			-o ${BUILD_DIR}/rrbridge/test.fmdx_mp3 rrbridge/tests/fmdx_mp3.c \
+			${MEDIA_LDFLAGS} $(shell $(PKG_CONFIG) --libs libcurl) || exit 1; \
+		${BUILD_DIR}/rrbridge/test.fmdx_mp3 ${BUILD_DIR}/rrbridge/test.fmdx.mp3; \
+	else echo 'SKIP: ffmpeg is needed for FM-DX MP3 decode integration'; fi
+
 # Real-tone IQ decoding and speaker-mixer integration, no SDR hardware needed.
 .PHONY: test-rrbridge-iq-audio
 test-rrbridge-iq-audio: ${librrprotocol}
