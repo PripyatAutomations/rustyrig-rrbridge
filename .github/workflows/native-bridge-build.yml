@@ -40,7 +40,7 @@ jobs:
       - name: Bootstrap build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git bash make coreutils udev
+          apt-get install -y --no-install-recommends ca-certificates git bash make coreutils udev ffmpeg
           printf 'APT::Get::Assume-Yes "true";\nAPT::Get::AllowUnauthenticated "false";\n' > /etc/apt/apt.conf.d/99rrpk-ci
       - uses: actions/checkout@v5
         with:
