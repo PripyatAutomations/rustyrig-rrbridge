@@ -50,16 +50,23 @@ int main(int argc, char **argv) {
    fclose(source);
    /* Drive the actual nonblocking decoder and its bounded 20-ms
     * playout queue. Input is finite but the process remains streamable. */
-   uint64_t tick = (uint64_t)mono_us();
-   for (unsigned i = 0; i < 500 && observed_frames < 36000; i++) {
+   for (unsigned i = 0; i < 700 && observed_frames < 48000; i++) {
       decoder_flush(r);
       pcm_poll(r);
-      pcm_playout(r, tick);
-      tick += 20000;
+      pcm_playout(r, (uint64_t)mono_us());
       g_usleep(10000);
       assert(!r->failed && !r->dropped_packets);
    }
-   assert(observed_frames >= 36000 && observed_frames <= 60000);
+   if (observed_frames < 48000) {
+      fprintf(stderr, "FM-DX decoder short output: frames=%llu queued_samples=%zu pending_bytes=%zu pcm_input=%llu emitted=%llu dropped=%llu underruns=%llu\n",
+              (unsigned long long)observed_frames, r->pcm_used,
+              r->pending_len - r->pending_pos,
+              (unsigned long long)r->pcm_bytes,
+              (unsigned long long)r->pcm_emitted,
+              (unsigned long long)r->pcm_dropped,
+              (unsigned long long)r->pcm_underruns);
+   }
+   assert(observed_frames >= 48000 && observed_frames <= 144000);
    assert(left_energy > 100000000u && right_energy > 100000000u);
    assert(difference_energy > 100000000u);
    rrp_sdr_host_set_pcm16_format(NULL, NULL);

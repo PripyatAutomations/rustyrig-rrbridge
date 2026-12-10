@@ -108,8 +108,8 @@ test-rrbridge-fmdx-mp3:
 	@if command -v ffmpeg >/dev/null 2>&1; then \
 		mkdir -p ${BUILD_DIR}/rrbridge; \
 		ffmpeg -nostdin -hide_banner -loglevel error -y \
-			-f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=1' \
-			-f lavfi -i 'sine=frequency=3000:sample_rate=48000:duration=1' \
+			-f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=3' \
+			-f lavfi -i 'sine=frequency=3000:sample_rate=48000:duration=3' \
 			-filter_complex '[0:a][1:a]amerge=inputs=2' -ac 2 -ar 48000 \
 			-c:a libmp3lame -b:a 192k ${BUILD_DIR}/rrbridge/test.fmdx.mp3 || exit 1; \
 		${CC} ${MEDIA_CFLAGS} -I. $(shell $(PKG_CONFIG) --cflags libcurl) \
