@@ -9,7 +9,7 @@ Homepage: https://github.com/PripyatAutomations/rustyrig-rrbridge
 Package: rustyrig-rrbridge
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Recommends: ffmpeg, libopus0
+Suggests: ffmpeg, libopus0
 Description: RustyRig SDR transport bridge and receiver modules
  Native receiver transports for KiwiSDR, OpenWebRX, rtl_tcp, SpyServer,
  FM-DX, NovaSDR and UberSDR, plus RTL-SDR local device support.
