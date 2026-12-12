@@ -2,14 +2,14 @@
 # rr_transport client. No Mongoose transport exists in this bridge.
 ifneq ($(OS),DARWIN)
 ifeq (${PLATFORM},posix)
-rrbridge_modules := bin/rrbridge-kiwi.so bin/rrbridge-openwebrx.so bin/rrbridge-rtl_tcp.so bin/rrbridge-spyserver.so bin/rrbridge-fmdx.so bin/rrbridge-novasdr.so bin/rrbridge-ubersdr.so
+rrbridge_modules := bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-spyserver$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-novasdr$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX)
 bins += ${rrbridge_modules}
 extra_clean += ${BUILD_DIR}/rrbridge/module.kiwi.o ${rrbridge_modules}
 ${BUILD_DIR}/rrbridge/module.kiwi.o: rrbridge/module.kiwi.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -DRRBRIDGE_VERSION=\"$(VERSION)\" -fPIC -c -o $@ $<
-bin/rrbridge-kiwi.so: ${BUILD_DIR}/rrbridge/module.kiwi.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.kiwi.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
@@ -19,7 +19,7 @@ ${BUILD_DIR}/rrbridge/module.openwebrx.o: rrbridge/module.openwebrx.c ${BUILD_HE
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
-bin/rrbridge-openwebrx.so: ${BUILD_DIR}/rrbridge/module.openwebrx.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.openwebrx.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
@@ -29,7 +29,7 @@ ${BUILD_DIR}/rrbridge/module.rtl_tcp.o: rrbridge/module.rtl_tcp.c ${BUILD_HEADER
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
-bin/rrbridge-rtl_tcp.so: ${BUILD_DIR}/rrbridge/module.rtl_tcp.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.rtl_tcp.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
@@ -40,7 +40,7 @@ ${BUILD_DIR}/rrbridge/module.fmdx.o: rrbridge/module.fmdx.c ${BUILD_HEADERS} ${O
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
-bin/rrbridge-fmdx.so: ${BUILD_DIR}/rrbridge/module.fmdx.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.fmdx.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe -lcurl ${MEDIA_LDFLAGS}
@@ -50,27 +50,27 @@ ${BUILD_DIR}/rrbridge/module.novasdr.o: rrbridge/module.novasdr.c ${BUILD_HEADER
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
-bin/rrbridge-novasdr.so: ${BUILD_DIR}/rrbridge/module.novasdr.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-novasdr$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.novasdr.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
-	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe -lm -ldl ${MEDIA_LDFLAGS}
+	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe -lm $(BRIDGE_DLOPEN_LIB) ${MEDIA_LDFLAGS}
 # UberSDR protocol v4 receive-only Opus bridge.
 extra_clean += ${BUILD_DIR}/rrbridge/module.ubersdr.o
 ${BUILD_DIR}/rrbridge/module.ubersdr.o: rrbridge/module.ubersdr.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
-bin/rrbridge-ubersdr.so: ${BUILD_DIR}/rrbridge/module.ubersdr.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.ubersdr.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
-	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe -ldl -lcurl -lz ${MEDIA_LDFLAGS}
+	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe $(BRIDGE_DLOPEN_LIB) -lcurl -lz ${MEDIA_LDFLAGS}
 # Native SpyServer v2 complex IQ and on-demand RF waterfall.
 extra_clean += ${BUILD_DIR}/rrbridge/module.spyserver.o
 ${BUILD_DIR}/rrbridge/module.spyserver.o: rrbridge/module.spyserver.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
-bin/rrbridge-spyserver.so: ${BUILD_DIR}/rrbridge/module.spyserver.o ${librrprotocol} ${librustyaxe}
+bin/rrbridge-spyserver$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.spyserver.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
@@ -78,7 +78,7 @@ endif
 endif
 
 .PHONY: test-rrbridge-startup
-test-rrbridge-startup: bin/rrbridge bin/rrbridge-kiwi.so
+test-rrbridge-startup: bin/rrbridge bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX)
 	@bash rrbridge/tests/test_module_discovery.sh
 
 .PHONY: test-rrbridge-kiwi
@@ -133,13 +133,13 @@ test-rrbridge-iq-audio: ${librrprotocol}
 ifneq ($(OS),DARWIN)
 ifeq (${PLATFORM},posix)
 rrbridge_host_objs := ${BUILD_DIR}/rrbridge/main.o
-bins += bin/rrbridge
-extra_clean += ${rrbridge_host_objs} bin/rrbridge
-${BUILD_DIR}/rrbridge/main.o: rrbridge/main.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
+bins += $(BRIDGE_HOST)
+extra_clean += ${rrbridge_host_objs} $(BRIDGE_HOST)
+${BUILD_DIR)/rrbridge/main.o: rrbridge/main.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -c -o $@ $<
-bin/rrbridge: ${rrbridge_host_objs} ${librustyaxe} ${librrprotocol} ${librrsdrutils}
+$(BRIDGE_HOST): ${rrbridge_host_objs} ${librustyaxe} ${librrprotocol} ${librrsdrutils}
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} -o $@ ${rrbridge_host_objs} -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
