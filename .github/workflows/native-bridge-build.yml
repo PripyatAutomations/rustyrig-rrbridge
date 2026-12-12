@@ -50,7 +50,7 @@ jobs:
         run: |
           git clone --depth 1 --branch master https://github.com/PripyatAutomations/rrpk.git rrpk
           cd rrpk
-          ./tools/fetch-all.sh --with-client -j2
+          bash scripts/fetch-all.sh --with-client -j2
           rm -rf src/rustyrig-rrbridge
           cp -a ../bridge-under-test src/rustyrig-rrbridge
           git -C src/rustyrig-rrbridge rev-parse HEAD
