@@ -506,9 +506,7 @@ static void spectrum_event(rr_transport_t *transport,enum rr_transport_event eve
       char *json=g_strndup((const char *)data,len);
       dict *d=json2dict(json);
       if (d && !strcmp(dict_get(d,"type",""),"error")) {
-         char message[240];
-         snprintf(message,sizeof(message),"UberSDR waterfall error: %.170s",dict_get(d,"error","unknown"));
-         status(r,message);
+         spectrum_reject_zoom(r,dict_get(d,"error","unknown"));
       }
       if (d) dict_free(d);
       g_free(json);
