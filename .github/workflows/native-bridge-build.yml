@@ -90,3 +90,21 @@ jobs:
             ! readelf -d "rrpk/src/rustyrig-rrbridge/bin/$module" | grep -Ei 'librtlsdr|libliquid|libfftw'
           done
           echo 'PASS: optional RTL-SDR hardware isolated from network bridge'
+
+      - name: Verify network HTTP bridges build with no libcurl SDK
+        run: |
+          set -eu
+          apt-get remove -y libproj-dev libcurl4-openssl-dev libcurl4-gnutls-dev libcurl4-nss-dev
+          if pkg-config --exists libcurl; then
+            echo 'libcurl development SDK remains installed' >&2
+            exit 1
+          fi
+          cd rrpk/src/rustyrig-rrbridge
+          make clean
+          make -j2 USE_RTLSDR=false
+          test -x bin/rrbridge
+          for module in rrbridge-fmdx.so rrbridge-ubersdr.so; do
+            test -s "bin/$module"
+            ! readelf -d "bin/$module" | grep -E 'NEEDED.*libcurl'
+          done
+          echo 'PASS: native FM-DX and UberSDR modules build with only shared RustyAxe HTTP'
