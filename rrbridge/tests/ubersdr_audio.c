@@ -82,6 +82,24 @@ int main(void) {
    uber_reject_request(&r,"Frequency out of range");
    assert(!r.request && complete_calls==2 && completed_request==72 && !completion_ok);
    assert(r.online && status_calls>=2);
+   /* Native zoom zero starts at the widest confirmed FFT span. A
+    * 1024-bin provider can cover 60 MHz at about 58.6 kHz/bin; zoom
+    * levels halve that actual resolution instead of a fixed 2500 Hz. */
+   r.max_bin_bandwidth=2500.0;
+   r.spectrum_bins=1024;
+   assert(spectrum_bin_width(&r,0)==2500.0);
+   assert(spectrum_bin_width(&r,1)==1250.0);
+   assert(spectrum_center(&r,2500.0)==r.frequency);
+   r.probe_bin_bandwidth=5000.0;
+   assert(spectrum_bin_width(&r,0)==5000.0);
+   assert(spectrum_bin_width(&r,1)==1250.0);
+   r.probe_bin_bandwidth=0;
+   r.max_bin_bandwidth=UBER_SPEC_CEILING_HZ/1024.;
+   assert(spectrum_bin_width(&r,0)>58000.0);
+   assert(spectrum_bin_width(&r,12)>14.0);
+   assert(spectrum_center(&r,spectrum_bin_width(&r,0))==30000000);
+   r.max_bin_bandwidth=2500.0;
+   r.spectrum_bins=0;
    /* Native waterfall: full 8-bit row, delta, and truncated-frame
     * rejection share the normal bounded RF spectrum IPC. */
    r.waterfall_enabled=true;
