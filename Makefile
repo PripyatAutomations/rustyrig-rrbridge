@@ -7,10 +7,16 @@ BUILD_DIR ?= build
 CC ?= cc
 VERSION ?= 1.0.9
 Q := $(if $(filter 1,$(V)),,@)
-OS := $(shell uname -s)
+OS := $(if $(filter UCRT64,$(MSYSTEM)),WIN64,$(shell uname -s))
 PLATFORM := posix
+BRIDGE_MODULE_SUFFIX := $(if $(filter WIN64,$(OS)),.dll,.so)
+BRIDGE_HOST := $(if $(filter WIN64,$(OS)),bin/rrbridge.exe,bin/rrbridge)
+BRIDGE_DLOPEN_LIB := $(if $(filter WIN64,$(OS)),,-ldl)
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -Wall -Wextra -std=gnu2x -D_GNU_SOURCE
+ifeq ($(OS),WIN64)
+LIB_LDFLAGS += -Wl,--export-all-symbols
+endif
 CPPFLAGS += -I$(BUILD_DIR) -idirafter . $(shell $(PKG_CONFIG) --cflags librustyaxe librrprotocol glib-2.0 rustyrig-worker)
 MEDIA_CFLAGS = $(CPPFLAGS) $(CFLAGS)
 MEDIA_LDFLAGS = $(LDFLAGS) $(shell $(PKG_CONFIG) --libs librrprotocol librustyaxe glib-2.0) -lm
@@ -40,7 +46,7 @@ $(BUILD_HEADERS):
 	@printf '/* Standalone receiver bridge build options. */\n#pragma once\n' > $@
 
 install: all
-	@install -Dm755 bin/rrbridge "$(DESTDIR)$(LIBEXECDIR)/rrbridge"
+	@install -Dm755 $(BRIDGE_HOST) "$(DESTDIR)$(LIBEXECDIR)/$(notdir $(BRIDGE_HOST))"
 	@set -eu; for mod in $(rrbridge_modules); do \
 		install -Dm755 "$$mod" "$(DESTDIR)$(MODULEDIR)/rrbridge/$${mod##*/}"; \
 	done
