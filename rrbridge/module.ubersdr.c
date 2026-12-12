@@ -34,6 +34,9 @@
 #define UBER_RETRIES 5
 #define UBER_MAX_FRAME (64u * 1024u)
 #define UBER_SPEC_MAX_BINS 8192u
+#define UBER_SPEC_CEILING_HZ 60000000.0
+#define UBER_SPEC_INITIAL_BIN_HZ 2500.0
+#define UBER_SPEC_MIN_BIN_HZ 2.0
 #define UBER_SPEC_RETRIES 4u
 typedef struct {
    rrp_sdr_host_t host;
@@ -53,7 +56,9 @@ typedef struct {
    bool waterfall_enabled, waterfall_ready;
    unsigned waterfall_zoom, waterfall_attempts, spectrum_bins;
    uint64_t waterfall_center, waterfall_retry, waterfall_sent_at, waterfall_rows;
-   double bin_bandwidth;
+   uint64_t spectrum_probe_at;
+   double bin_bandwidth, max_bin_bandwidth, requested_bin_bandwidth, probe_bin_bandwidth;
+   bool spectrum_configured, spectrum_probe_done;
    uint8_t spectrum_data[UBER_SPEC_MAX_BINS];
    void *opus_lib, *opus;
    void *(*opus_create)(int,int,int *);
@@ -342,19 +347,58 @@ static void ws_event(rr_transport_t *t,enum rr_transport_event event,
 /* Spectrum is a completely independent receive-only WebSocket. Version 1
  * binary8 is intentionally used: it has compact full/delta rows and needs
  * neither an audio decoder nor a new DSP dependency. */
+/* Discover the widest server-confirmed FFT span at zoom zero; never
+ * stretch a narrow FFT over frequencies the provider did not measure. */
+static double spectrum_bin_width(const uber *r,unsigned zoom) {
+   double bw=r->max_bin_bandwidth>0?r->max_bin_bandwidth:UBER_SPEC_INITIAL_BIN_HZ;
+   if (!zoom && r->probe_bin_bandwidth>bw) bw=r->probe_bin_bandwidth;
+   while (zoom--) bw*=0.5;
+   return MAX(UBER_SPEC_MIN_BIN_HZ,bw);
+}
+static uint64_t spectrum_center(const uber *r,double bw) {
+   const double bins=r->spectrum_bins?r->spectrum_bins:1024.;
+   const double span=MIN(UBER_SPEC_CEILING_HZ,bw*bins);
+   double center=(double)(r->waterfall_center?r->waterfall_center:r->frequency);
+   if (center<10000.) center=7100000.;
+   center=MAX(span/2.,MIN(UBER_SPEC_CEILING_HZ-span/2.,center));
+   return (uint64_t)(center+0.5);
+}
 static void spectrum_view(uber *r) {
    if (!r->spectrum_ws || rr_transport_state(r->spectrum_ws)!=RR_TRANSPORT_OPEN) return;
-   double bw=2500.0;
-   for (unsigned i=0;i<r->waterfall_zoom;i++) bw*=0.5;
-   if (bw<2.0) bw=2.0;
-   r->bin_bandwidth=bw;
-   uint64_t center=r->waterfall_center ? r->waterfall_center : r->frequency;
-   if (!center) center=7100000;
+   const double bw=spectrum_bin_width(r,r->waterfall_zoom);
+   const uint64_t center=spectrum_center(r,bw);
+   r->requested_bin_bandwidth=bw;
+   r->spectrum_configured=false;
    char message[160];
    int n=snprintf(message,sizeof(message),
       "{\"type\":\"zoom\",\"frequency\":%" PRIu64 ",\"binBandwidth\":%.4f}",center,bw);
    if (n>0 && (size_t)n<sizeof(message))
       (void)rr_transport_send_message(r->spectrum_ws,message,(size_t)n);
+}
+static void spectrum_reject_zoom(uber *r,const char *reason) {
+   char message[256];
+   snprintf(message,sizeof(message),"UberSDR waterfall refused spectrum zoom: %.175s",
+            reason?reason:"unknown");
+   status(r,message);
+   if (!r->probe_bin_bandwidth) return;
+   r->probe_bin_bandwidth=0;
+   r->spectrum_probe_at=0;
+   r->spectrum_probe_done=true;
+   spectrum_view(r); /* Roll back to the last confirmed width. */
+}
+static void spectrum_probe_next(uber *r) {
+   if (r->waterfall_zoom || r->spectrum_probe_done || !r->spectrum_bins ||
+       !r->spectrum_ws || rr_transport_state(r->spectrum_ws)!=RR_TRANSPORT_OPEN) return;
+   const double ceiling=MIN(100000.,UBER_SPEC_CEILING_HZ/r->spectrum_bins);
+   const double next=MIN(ceiling,r->max_bin_bandwidth*2.);
+   if (next<=r->max_bin_bandwidth*1.001) {
+      r->spectrum_probe_done=true;
+      r->probe_bin_bandwidth=0;
+      return;
+   }
+   r->probe_bin_bandwidth=next;
+   r->spectrum_probe_at=mono_us();
+   spectrum_view(r);
 }
 static void spectrum_config(uber *r,const uint8_t *data,size_t len) {
    if (len<2 || data[0]!=0x1f || data[1]!=0x8b || len>16384) return;
@@ -373,15 +417,22 @@ static void spectrum_config(uber *r,const uint8_t *data,size_t len) {
       const char *bw=dict_get(d,"binBandwidth","");
       char *end=NULL;
       double parsed=strtod(bw,&end);
-      if (end!=bw && end && !*end && parsed>=1.0 && parsed<=100000.0)
+      if (end!=bw && end && !*end && parsed>=1.0 && parsed<=100000.0) {
          r->bin_bandwidth=parsed;
-      int64_t center=dict_get_llong(d,"centerFreq",0);
-      if (center>=10000 && center<=60000000)
-         r->waterfall_center=(uint64_t)center;
+         r->spectrum_configured=true;
+         if (r->probe_bin_bandwidth &&
+             parsed < r->requested_bin_bandwidth*0.99) {
+            if (parsed>r->max_bin_bandwidth) r->max_bin_bandwidth=parsed;
+            r->probe_bin_bandwidth=0;
+            r->spectrum_probe_at=0;
+            r->spectrum_probe_done=true;
+         }
+      }
+      /* The confirmed center belongs to the received row, not the
+       * user's requested tuning focus. Keep that focus for zooming in
+       * after a full-bandwidth overview. */
    } else if (!strcmp(type,"error")) {
-      char message[256];
-      snprintf(message,sizeof(message),"UberSDR waterfall refused request: %.185s",dict_get(d,"error","unknown"));
-      status(r,message);
+      spectrum_reject_zoom(r,dict_get(d,"error","unknown"));
    }
    dict_free(d);
 }
@@ -408,6 +459,17 @@ static bool spectrum_binary8(uber *r,const uint8_t *data,size_t len) {
          r->spectrum_data[bin]=body[4+i*3];
       }
    } else return false;
+   /* Only complete rows confirm a changed FFT width. */
+   if (flags==3) {
+      r->spectrum_probe_at=0;
+      if (!r->spectrum_configured && r->requested_bin_bandwidth>=1.0)
+         r->bin_bandwidth=r->requested_bin_bandwidth;
+      if (r->bin_bandwidth>=1.0 && r->waterfall_zoom==0) {
+         if (r->bin_bandwidth>r->max_bin_bandwidth)
+            r->max_bin_bandwidth=r->bin_bandwidth;
+         spectrum_probe_next(r);
+      }
+   }
    uint64_t now=mono_us();
    if (r->waterfall_sent_at && now>=r->waterfall_sent_at &&
        now-r->waterfall_sent_at<UINT64_C(100000)) return true;
@@ -449,9 +511,7 @@ static void spectrum_event(rr_transport_t *transport,enum rr_transport_event eve
       char *json=g_strndup((const char *)data,len);
       dict *d=json2dict(json);
       if (d && !strcmp(dict_get(d,"type",""),"error")) {
-         char message[240];
-         snprintf(message,sizeof(message),"UberSDR waterfall error: %.170s",dict_get(d,"error","unknown"));
-         status(r,message);
+         spectrum_reject_zoom(r,dict_get(d,"error","unknown"));
       }
       if (d) dict_free(d);
       g_free(json);
@@ -466,6 +526,10 @@ static bool set_waterfall(void *instance,bool enabled,unsigned zoom,uint64_t cen
    uber *r=instance;
    if (!r || zoom>12 || center_hz>60000000) return false;
    r->waterfall_enabled=enabled;
+   if (r->waterfall_zoom!=zoom) {
+      r->probe_bin_bandwidth=0;
+      r->spectrum_probe_at=0;
+   }
    r->waterfall_zoom=zoom;
    r->waterfall_center=center_hz ? center_hz : r->frequency;
    r->waterfall_sent_at=0;
@@ -545,7 +609,8 @@ static bool start(void *instance) {
       tls?"wss":"ws",host,p,encoded,r->frequency,2500.0);
    g_free(encoded);g_free(session);
    if (sn<0 || (size_t)sn>=sizeof(r->spectrum_url) || n<0 || (size_t)n>=sizeof(r->url) || reg<0 || (size_t)reg>=sizeof(r->registration_url) || body<0 || (size_t)body>=sizeof(r->registration_body)) return false;
-   r->bin_bandwidth=2500.0;
+   r->bin_bandwidth=UBER_SPEC_INITIAL_BIN_HZ;
+   r->max_bin_bandwidth=UBER_SPEC_INITIAL_BIN_HZ;
    r->started=true;
    return true;
 }
@@ -577,6 +642,14 @@ static void poll_receiver(void *instance) {
     * accounting. A spectrum rejection cannot disconnect demodulated RX. */
    if (r->spectrum_ws) {
       rr_transport_poll(r->spectrum_ws,0);
+      if (r->probe_bin_bandwidth && r->spectrum_probe_at &&
+          now>=r->spectrum_probe_at &&
+          now-r->spectrum_probe_at>UINT64_C(3000000)) {
+         /* Some versions silently stop sending full rows on unsupported
+          * wide requests. Restore the last verified FFT instead of
+          * leaving a blank waterfall; RX audio remains unaffected. */
+         spectrum_reject_zoom(r,"wideband probe timed out");
+      }
       if (rr_transport_state(r->spectrum_ws)==RR_TRANSPORT_CLOSED) {
          rr_transport_wss_release(r->spectrum_ws);
          r->spectrum_ws=NULL;
