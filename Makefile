@@ -17,7 +17,10 @@ CFLAGS ?= -O2 -Wall -Wextra -std=gnu2x -D_GNU_SOURCE
 CPPFLAGS += -I$(BUILD_DIR) -idirafter . $(shell $(PKG_CONFIG) --cflags librustyaxe librrprotocol glib-2.0 rustyrig-worker)
 MEDIA_CFLAGS = $(CPPFLAGS) $(CFLAGS)
 MEDIA_LDFLAGS = $(LDFLAGS) $(shell $(PKG_CONFIG) --libs librrprotocol librustyaxe glib-2.0) -lm $(if $(filter WIN64,$(OS)),-lws2_32)
-LIB_LDFLAGS = -shared $(if $(filter WIN64,$(OS)),-Wl,--export-all-symbols)
+LIB_LDFLAGS = -shared
+ifeq ($(OS),WIN64)
+LIB_LDFLAGS += -Wl,--export-all-symbols
+endif
 USE_RTLSDR ?= $(shell $(PKG_CONFIG) --exists librtlsdr && echo true || echo false)
 RR_WARNING_FLAGS ?=
 BUILD_HEADERS := $(BUILD_DIR)/build_config.h
