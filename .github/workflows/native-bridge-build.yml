@@ -69,8 +69,24 @@ jobs:
           export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
           cd rrpk/src/rustyrig-rrbridge
           make test
-      - name: Check installed bridge packages
+      - name: Check network and optional USB packages stay isolated
         run: |
+          set -eu
           test -x rrpk/src/rustyrig-rrbridge/bin/rrbridge
           test -f rrpk/src/rustyrig-rrbridge/bin/rrbridge-fmdx.so
-          find rrpk/deb -name '*rrbridge*.deb' -print
+          network=$(find rrpk/deb -name 'rustyrig-rrbridge_[0-9]*_*.deb' -print -quit)
+          rtl=$(find rrpk/deb -name 'rustyrig-rrbridge-rtlsdr_[0-9]*_*.deb' -print -quit)
+          test -s "$network"
+          test -s "$rtl"
+          dpkg-deb --contents "$network" | grep -q '/rrbridge/rrbridge-kiwi.so'
+          dpkg-deb --contents "$network" | grep -q '/rrbridge/rrbridge-fmdx.so'
+          dpkg-deb --contents "$rtl" | grep -q '/libexec/rustyrig/rrsdr'
+          dpkg-deb --contents "$rtl" | grep -q '/udev/rules.d/60-rustyrig-rtl-sdr.rules'
+          ! dpkg-deb --contents "$network" | grep -Eq '/libexec/rustyrig/rrsdr|/udev/rules.d/60-rustyrig-rtl-sdr.rules|/modprobe.d/rustyrig-rtl-sdr.conf'
+          # Do not allow USB/FFT/DSP libraries to become dependencies of
+          # network-only modules or the general bridge package.
+          ! dpkg-deb --field "$network" Depends | grep -Ei 'librtlsdr|libliquid|libfftw'
+          for module in rrbridge-kiwi.so rrbridge-openwebrx.so rrbridge-fmdx.so; do
+            ! readelf -d "rrpk/src/rustyrig-rrbridge/bin/$module" | grep -Ei 'librtlsdr|libliquid|libfftw'
+          done
+          echo 'PASS: optional RTL-SDR hardware isolated from network bridge'
