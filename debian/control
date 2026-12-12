@@ -2,13 +2,14 @@ Source: rustyrig-rrbridge
 Section: hamradio
 Priority: optional
 Maintainer: Pripyat Automations <dangerousdevices@istabpeople.com>
-Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.6-1), librustyaxe-dev (>= 0.2.7), rustyrig-dev (>= 1.1.3), libglib2.0-dev, libcurl4-openssl-dev, librtlsdr-dev <!pkg.rustyrig.no-rtlsdr>, libliquid-dev <!pkg.rustyrig.no-rtlsdr>, libfftw3-dev <!pkg.rustyrig.no-rtlsdr>
+Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.6-1), librustyaxe-dev (>= 0.2.13), rustyrig-dev (>= 1.1.3), libglib2.0-dev, librtlsdr-dev <!pkg.rustyrig.no-rtlsdr>, libliquid-dev <!pkg.rustyrig.no-rtlsdr>, libfftw3-dev <!pkg.rustyrig.no-rtlsdr>
 Standards-Version: 4.7.2
 Homepage: https://github.com/PripyatAutomations/rustyrig-rrbridge
 
 Package: rustyrig-rrbridge
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: librustyaxe-http-curl
 Suggests: ffmpeg, libopus0, rustyrig-rrbridge-rtlsdr
 Description: RustyRig network SDR transport bridge and receiver modules
  Loadable network-only receiver transports for KiwiSDR, OpenWebRX,

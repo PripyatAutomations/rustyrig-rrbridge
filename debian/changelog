@@ -1,3 +1,12 @@
+rustyrig-rrbridge (1.0.9~split3) testing; urgency=medium
+
+  * Route FM-DX Spectrum Graph polling and UberSDR session registration
+    through nonblocking RustyAxe HTTP jobs, preserving media responsiveness.
+  * Preserve proxy, bounds, timeouts and cancellation without libcurl linkage.
+  * Read UberSDR registration authorization as a typed JSON Boolean.
+
+ -- Pripyat Automations <dangerousdevices@istabpeople.com>  Sat, 12 Dec 2026 17:20:00 -0500
+
 rustyrig-rrbridge (1.0.9~split2) testing; urgency=medium
 
   * Split optional RTL-SDR USB/FFT/Liquid-DSP worker and hardware
