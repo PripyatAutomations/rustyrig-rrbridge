@@ -95,6 +95,23 @@ static const char *bridge_resolve_modules(const char *requested, const char *dri
 }
 
 time_t now;
+#ifdef _WIN32
+/* Inherited WinSock SOCKET values are not UCRT descriptor numbers. The
+ * native supervisor passes them explicitly, never through fd 3/4/5/6. */
+static int bridge_control_fd = RRP_BRIDGE_IPC_FD;
+static int bridge_media_fd = RRP_BRIDGE_MEDIA_FD;
+static int bridge_iq_fd = RRP_BRIDGE_IQ_FD;
+#endif
+
+#ifndef _WIN32
+#define RRBRIDGE_RRP_BRIDGE_IPC_FD RRP_BRIDGE_IPC_FD
+#define RRBRIDGE_RRP_BRIDGE_MEDIA_FD RRP_BRIDGE_MEDIA_FD
+#define RRBRIDGE_RRP_BRIDGE_IQ_FD RRP_BRIDGE_IQ_FD
+#else
+#define RRBRIDGE_RRP_BRIDGE_IPC_FD bridge_control_fd
+#define RRBRIDGE_RRP_BRIDGE_MEDIA_FD bridge_media_fd
+#define RRBRIDGE_RRP_BRIDGE_IQ_FD bridge_iq_fd
+#endif
 
 struct bridge_host {
    const char *name, *driver;
@@ -119,7 +136,7 @@ static void message(struct bridge_host *host, rrp_bridge_ipc_message_t *m, uint3
 
 static void send_message(struct bridge_host *host, const rrp_bridge_ipc_message_t *m) {
    // No unbounded output queue. A stalled parent forces a clean reconnect.
-   if (!rrp_bridge_ipc_send(RRP_BRIDGE_IPC_FD, m)) {
+   if (!rrp_bridge_ipc_send(RRBRIDGE_RRP_BRIDGE_IPC_FD, m)) {
       const int saved_errno = errno;
       const bool valid = rrp_bridge_ipc_valid(m);
       /* Avoid Log(): its forwarding callback uses this exact IPC and
@@ -203,7 +220,7 @@ static void audio_format(void *user, const int16_t *samples, size_t count, unsig
    for (size_t offset = 0; offset < count; ) {
       const size_t limit = RRP_BRIDGE_MEDIA_SAMPLES / channels;
       const size_t length = count - offset > limit ? limit : count - offset;
-      const int sent = rrp_bridge_media_send_format(RRP_BRIDGE_MEDIA_FD, samples + offset * channels, length, rate, channels);
+      const int sent = rrp_bridge_media_send_format(RRBRIDGE_RRP_BRIDGE_MEDIA_FD, samples + offset * channels, length, rate, channels);
       if (sent < 0) {
          const int saved_errno = errno;
          host->stats_errors++;
@@ -250,7 +267,7 @@ static void audio(void *user, const int16_t *samples, size_t count, unsigned rat
  * consumer; a failed/closed channel is a worker lifecycle failure. */
 static void iq(void *user, const void *samples, size_t complex_count, uint32_t rate, uint64_t center_hz, unsigned format) {
    struct bridge_host *host = user;
-   int rc = rrp_bridge_iq_send(RRP_BRIDGE_IQ_FD, samples, complex_count, rate, center_hz, format, (uint32_t)++host->iq_sequence);
+   int rc = rrp_bridge_iq_send(RRBRIDGE_RRP_BRIDGE_IQ_FD, samples, complex_count, rate, center_hz, format, (uint32_t)++host->iq_sequence);
    if (rc < 0) {
       host->stats_errors++;
       host->failed = true;
@@ -281,7 +298,7 @@ static void metadata(void *user, const char *key, const char *value) {
 
    /* Statistics are advisory; a full IPC socket must not stop a radio. Control, status and state messages retain strict delivery semantics. */
    if (!strcmp(key, "_rr_stats") || !strcmp(key, "traffic.rx") || !strcmp(key, "traffic.tx")) {
-      if (rrp_bridge_ipc_send(RRP_BRIDGE_IPC_FD, &m)) {
+      if (rrp_bridge_ipc_send(RRBRIDGE_RRP_BRIDGE_IPC_FD, &m)) {
          host->stats_ipc_out++;
       }
 
@@ -451,12 +468,19 @@ static void usage(const char *prog) {
 int main(int argc, char **argv) {
    const char *file = NULL, *name = NULL;
    bool probe = false;
+#ifdef _WIN32
+   const char *win_socket_args[4] = {0};
+#endif
 
    for (int i = 1; i < argc; i++) {
       if (!strcmp(argv[i], "--config") && i + 1 < argc) {
          file = argv[++i];
       } else if (!strcmp(argv[i], "--bridge") && i + 1 < argc) {
          name = argv[++i];
+#ifdef _WIN32
+      } else if (!strcmp(argv[i], "--win-sockets") && i + 4 < argc) {
+         for (int slot = 0; slot < 4; slot++) win_socket_args[slot] = argv[++i];
+#endif
       } else if (!strcmp(argv[i], "--probe")) {
          probe = true;
       } else {
@@ -471,6 +495,26 @@ int main(int argc, char **argv) {
 
       return EXIT_FAILURE;
    }
+#ifdef _WIN32
+   if (!probe) {
+      int *fds[3] = {&bridge_control_fd, &bridge_media_fd, &bridge_iq_fd};
+      const int indices[3] = {0, 1, 3};
+      for (int i = 0; i < 3; i++) {
+         if (!win_socket_args[indices[i]]) return EXIT_FAILURE;
+         char *end = NULL;
+         unsigned long long value = strtoull(win_socket_args[indices[i]], &end, 10);
+         if (!end || *end || !value || value > INT_MAX) return EXIT_FAILURE;
+         *fds[i] = (int)value;
+      }
+      if (!win_socket_args[2]) return EXIT_FAILURE;
+      char *end = NULL;
+      unsigned long long spectrum = strtoull(win_socket_args[2], &end, 10);
+      if (!end || *end || !spectrum || spectrum > INT_MAX) return EXIT_FAILURE;
+      char spectrum_env[32];
+      snprintf(spectrum_env, sizeof(spectrum_env), "%llu", spectrum);
+      _putenv_s("RRBRIDGE_SPECTRUM_SOCKET", spectrum_env);
+   }
+#endif
    // Keep connection diagnostics without logging every audio socket read/write.
 #ifdef _WIN32
    WSADATA winsock;
@@ -574,9 +618,9 @@ int main(int argc, char **argv) {
       while (ok && !host.failed) {
          now = time(NULL);
 #ifdef _WIN32
-         WSAPOLLFD fd = {.fd = RRP_BRIDGE_IPC_FD, .events = POLLRDNORM};
+         WSAPOLLFD fd = {.fd = RRBRIDGE_RRP_BRIDGE_IPC_FD, .events = POLLRDNORM};
 #else
-         struct pollfd fd = {.fd = RRP_BRIDGE_IPC_FD, .events = POLLIN};
+         struct pollfd fd = {.fd = RRBRIDGE_RRP_BRIDGE_IPC_FD, .events = POLLIN};
 #endif
          /* Complex IQ is a high-rate source: ten milliseconds between
           * one 8 KiB TCP read per driver poll caps throughput below 1 MB/s.
@@ -599,7 +643,7 @@ int main(int argc, char **argv) {
 
          for (int i = 0; i < 8 && !host.failed; i++) {
             rrp_bridge_ipc_message_t command;
-            int got = rrp_bridge_ipc_recv(RRP_BRIDGE_IPC_FD, &command);
+            int got = rrp_bridge_ipc_recv(RRBRIDGE_RRP_BRIDGE_IPC_FD, &command);
 
             if (!got) {
                break;
