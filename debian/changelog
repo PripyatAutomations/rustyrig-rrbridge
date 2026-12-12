@@ -1,3 +1,11 @@
+rustyrig-rrbridge (1.0.9~split2) testing; urgency=medium
+
+  * Split optional RTL-SDR USB/FFT/Liquid-DSP worker and hardware
+    rules into rustyrig-rrbridge-rtlsdr; keep network transports light.
+  * Support pkg.rustyrig.no-rtlsdr without hardware build dependencies.
+
+ -- Pripyat Automations <dangerousdevices@istabpeople.com>  Sat, 12 Dec 2026 17:00:00 -0500
+
 rustyrig-rrbridge (1.0.9~split1) testing; urgency=medium
 
   * Split SDR transport bridge, receiver modules, and RTL-SDR helper into
