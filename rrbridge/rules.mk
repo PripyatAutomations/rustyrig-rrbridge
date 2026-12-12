@@ -2,7 +2,7 @@
 # rr_transport client. No Mongoose transport exists in this bridge.
 ifneq ($(OS),DARWIN)
 ifeq (${PLATFORM},posix)
-rrbridge_modules := bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-spyserver$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-novasdr$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX)
+rrbridge_modules := bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-spyserver$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-novasdr$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX)
 bins += ${rrbridge_modules}
 extra_clean += ${BUILD_DIR}/rrbridge/module.kiwi.o ${rrbridge_modules}
 ${BUILD_DIR}/rrbridge/module.kiwi.o: rrbridge/module.kiwi.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
@@ -135,7 +135,7 @@ ifeq (${PLATFORM},posix)
 rrbridge_host_objs := ${BUILD_DIR}/rrbridge/main.o
 bins += $(BRIDGE_HOST)
 extra_clean += ${rrbridge_host_objs} $(BRIDGE_HOST)
-${BUILD_DIR)/rrbridge/main.o: rrbridge/main.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
+${BUILD_DIR}/rrbridge/main.o: rrbridge/main.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
 	@mkdir -p $(dir $@)
 	@echo "[compile] $< => $@"
 	$(Q)${CC} ${MEDIA_CFLAGS} -c -o $@ $<
