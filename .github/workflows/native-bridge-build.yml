@@ -59,7 +59,7 @@ jobs:
       - name: Prepare disposable installation and build shared SDK
         run: |
           cd rrpk
-          RRPK_CI_EPHEMERAL=1 bash tools/ci-debian-install-env.sh
+          RRPK_CI_EPHEMERAL=1 bash scripts/ci-debian-install-env.sh
           ./packaging/build-debs.sh --with-client -j2
       - name: Test native receiver bridges, FM-DX stereo PCM and startup
         run: |
