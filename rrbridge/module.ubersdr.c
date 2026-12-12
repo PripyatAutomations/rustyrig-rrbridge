@@ -56,6 +56,7 @@ typedef struct {
    bool waterfall_enabled, waterfall_ready;
    unsigned waterfall_zoom, waterfall_attempts, spectrum_bins;
    uint64_t waterfall_center, waterfall_retry, waterfall_sent_at, waterfall_rows;
+   uint64_t spectrum_probe_at;
    double bin_bandwidth, max_bin_bandwidth, requested_bin_bandwidth, probe_bin_bandwidth;
    bool spectrum_configured, spectrum_probe_done;
    uint8_t spectrum_data[UBER_SPEC_MAX_BINS];
@@ -381,6 +382,7 @@ static void spectrum_reject_zoom(uber *r,const char *reason) {
    status(r,message);
    if (!r->probe_bin_bandwidth) return;
    r->probe_bin_bandwidth=0;
+   r->spectrum_probe_at=0;
    r->spectrum_probe_done=true;
    spectrum_view(r); /* Roll back to the last confirmed width. */
 }
@@ -395,6 +397,7 @@ static void spectrum_probe_next(uber *r) {
       return;
    }
    r->probe_bin_bandwidth=next;
+   r->spectrum_probe_at=mono_us();
    spectrum_view(r);
 }
 static void spectrum_config(uber *r,const uint8_t *data,size_t len) {
@@ -421,12 +424,13 @@ static void spectrum_config(uber *r,const uint8_t *data,size_t len) {
              parsed < r->requested_bin_bandwidth*0.99) {
             if (parsed>r->max_bin_bandwidth) r->max_bin_bandwidth=parsed;
             r->probe_bin_bandwidth=0;
+            r->spectrum_probe_at=0;
             r->spectrum_probe_done=true;
          }
       }
-      int64_t center=dict_get_llong(d,"centerFreq",0);
-      if (center>=10000 && center<=60000000)
-         r->waterfall_center=(uint64_t)center;
+      /* The confirmed center belongs to the received row, not the
+       * user's requested tuning focus. Keep that focus for zooming in
+       * after a full-bandwidth overview. */
    } else if (!strcmp(type,"error")) {
       spectrum_reject_zoom(r,dict_get(d,"error","unknown"));
    }
@@ -457,6 +461,7 @@ static bool spectrum_binary8(uber *r,const uint8_t *data,size_t len) {
    } else return false;
    /* Only complete rows confirm a changed FFT width. */
    if (flags==3) {
+      r->spectrum_probe_at=0;
       if (!r->spectrum_configured && r->requested_bin_bandwidth>=1.0)
          r->bin_bandwidth=r->requested_bin_bandwidth;
       if (r->bin_bandwidth>=1.0 && r->waterfall_zoom==0) {
@@ -521,7 +526,10 @@ static bool set_waterfall(void *instance,bool enabled,unsigned zoom,uint64_t cen
    uber *r=instance;
    if (!r || zoom>12 || center_hz>60000000) return false;
    r->waterfall_enabled=enabled;
-   if (r->waterfall_zoom!=zoom) r->probe_bin_bandwidth=0;
+   if (r->waterfall_zoom!=zoom) {
+      r->probe_bin_bandwidth=0;
+      r->spectrum_probe_at=0;
+   }
    r->waterfall_zoom=zoom;
    r->waterfall_center=center_hz ? center_hz : r->frequency;
    r->waterfall_sent_at=0;
@@ -634,6 +642,14 @@ static void poll_receiver(void *instance) {
     * accounting. A spectrum rejection cannot disconnect demodulated RX. */
    if (r->spectrum_ws) {
       rr_transport_poll(r->spectrum_ws,0);
+      if (r->probe_bin_bandwidth && r->spectrum_probe_at &&
+          now>=r->spectrum_probe_at &&
+          now-r->spectrum_probe_at>UINT64_C(3000000)) {
+         /* Some versions silently stop sending full rows on unsupported
+          * wide requests. Restore the last verified FFT instead of
+          * leaving a blank waterfall; RX audio remains unaffected. */
+         spectrum_reject_zoom(r,"wideband probe timed out");
+      }
       if (rr_transport_state(r->spectrum_ws)==RR_TRANSPORT_CLOSED) {
          rr_transport_wss_release(r->spectrum_ws);
          r->spectrum_ws=NULL;
