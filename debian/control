@@ -2,15 +2,26 @@ Source: rustyrig-rrbridge
 Section: hamradio
 Priority: optional
 Maintainer: Pripyat Automations <dangerousdevices@istabpeople.com>
-Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.6-1), librustyaxe-dev (>= 0.2.7), rustyrig-dev (>= 1.1.3), libglib2.0-dev, libcurl4-openssl-dev, librtlsdr-dev, libliquid-dev, libfftw3-dev
+Build-Depends: debhelper-compat (= 13), make, gcc, pkg-config, librrprotocol-dev (>= 0.2.6-1), librustyaxe-dev (>= 0.2.7), rustyrig-dev (>= 1.1.3), libglib2.0-dev, libcurl4-openssl-dev, librtlsdr-dev <!pkg.rustyrig.no-rtlsdr>, libliquid-dev <!pkg.rustyrig.no-rtlsdr>, libfftw3-dev <!pkg.rustyrig.no-rtlsdr>
 Standards-Version: 4.7.2
 Homepage: https://github.com/PripyatAutomations/rustyrig-rrbridge
 
 Package: rustyrig-rrbridge
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Suggests: ffmpeg, libopus0
-Description: RustyRig SDR transport bridge and receiver modules
- Native receiver transports for KiwiSDR, OpenWebRX, rtl_tcp, SpyServer,
- FM-DX, NovaSDR and UberSDR, plus RTL-SDR local device support.
- Installed independently of the RustyRig client and server.
+Suggests: ffmpeg, libopus0, rustyrig-rrbridge-rtlsdr
+Description: RustyRig network SDR transport bridge and receiver modules
+ Loadable network-only receiver transports for KiwiSDR, OpenWebRX,
+ rtl_tcp, SpyServer, FM-DX, NovaSDR and UberSDR.
+ Does not require USB RTL-SDR hardware, Liquid-DSP, FFTW or udev rules.
+
+Package: rustyrig-rrbridge-rtlsdr
+Build-Profiles: <!pkg.rustyrig.no-rtlsdr>
+Architecture: any
+Depends: rustyrig-rrbridge (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Breaks: rustyrig-rrbridge (<< 1.0.9~split2)
+Replaces: rustyrig-rrbridge (<< 1.0.9~split2)
+Description: Optional native RTL-SDR USB capture and DSP helper
+ Private rrsdr subprocess with librtlsdr, Liquid-DSP and FFTW, plus
+ device-specific udev permissions and optional DVB driver blacklist.
+ Network-only RustyRig bridge users do not need this package.
