@@ -97,3 +97,21 @@ jobs:
           ! dpkg-deb --field "$network" Depends | grep -E '(^|[, ])libcurl'
           echo 'PASS: network SDR bridges depend on optional RustyAxe HTTP provider, not libcurl'
           echo 'PASS: optional RTL-SDR hardware isolated from network bridge'
+
+      - name: Build network SDR bridge without libcurl SDK
+        run: |
+          set -eu
+          apt-get remove -y libproj-dev libcurl4-openssl-dev libcurl4-gnutls-dev libcurl4-nss-dev
+          if pkg-config --exists libcurl; then
+            echo 'Unexpected libcurl development SDK remains installed' >&2
+            exit 1
+          fi
+          cd rrpk/src/rustyrig-rrbridge
+          make clean
+          make -j2 USE_RTLSDR=false
+          test -s bin/rrbridge
+          for module in rrbridge-fmdx.so rrbridge-ubersdr.so; do
+            test -s "bin/$module"
+            ! readelf -d "bin/$module" | grep -E 'NEEDED.*libcurl'
+          done
+          echo 'PASS: network-only bridge and HTTP workers build without libcurl development SDK'
