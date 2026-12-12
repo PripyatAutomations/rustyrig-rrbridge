@@ -54,8 +54,13 @@ static const char *bridge_resolve_modules(const char *requested, const char *dri
 #endif
    if (count > 0 && (size_t)count < sizeof(executable)) {
       executable[count] = 0;
+#ifdef _WIN32
+   } else if (program && GetFullPathNameA(program, sizeof(resolved), resolved, NULL) > 0) {
+      snprintf(executable, sizeof(executable), "%s", resolved);
+#else
    } else if (program && realpath(program, resolved)) {
       snprintf(executable, sizeof(executable), "%s", resolved);
+#endif
    } else {
       executable[0] = 0;
    }
