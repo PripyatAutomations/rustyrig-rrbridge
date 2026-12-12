@@ -8,8 +8,20 @@
 #include <librrprotocol/bridge.iq.h>
 #include <time.h>
 #include <librrprotocol/bridge.config.h>
+#include <glib.h>
 #include <librustyaxe/core.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#include <io.h>
+#ifndef PATH_MAX
+#define PATH_MAX MAX_PATH
+#endif
+#define RR_BRIDGE_MODULE_SUFFIX ".dll"
+#else
 #include <poll.h>
+#define RR_BRIDGE_MODULE_SUFFIX ".so"
+#endif
 #include <errno.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -26,7 +38,7 @@
 static bool bridge_driver_exists(const char *directory, const char *driver) {
    char path[PATH_MAX];
    struct stat info;
-   int n = snprintf(path, sizeof(path), "%s/rrbridge-%s.so", directory, driver);
+   int n = snprintf(path, sizeof(path), "%s/rrbridge-%s%s", directory, driver, RR_BRIDGE_MODULE_SUFFIX);
    return n > 0 && (size_t)n < sizeof(path) && stat(path, &info) == 0 && S_ISREG(info.st_mode);
 }
 
@@ -35,7 +47,11 @@ static const char *bridge_resolve_modules(const char *requested, const char *dri
       return requested; /* Existing explicit absolute directory validation below. */
    }
    char executable[PATH_MAX], resolved[PATH_MAX];
+#ifdef _WIN32
+   DWORD count = GetModuleFileNameA(NULL, executable, sizeof(executable));
+#else
    ssize_t count = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+#endif
    if (count > 0 && (size_t)count < sizeof(executable)) {
       executable[count] = 0;
    } else if (program && realpath(program, resolved)) {
@@ -45,6 +61,10 @@ static const char *bridge_resolve_modules(const char *requested, const char *dri
    }
    if (executable[0]) {
       char *slash = strrchr(executable, '/');
+#ifdef _WIN32
+      char *backslash = strrchr(executable, '\\');
+      if (!slash || (backslash && backslash > slash)) slash = backslash;
+#endif
       if (slash && slash != executable) {
          *slash = 0;
          /* The source checkout has a bin/rrbridge and bin/rrbridge-kiwi.so.
@@ -58,7 +78,15 @@ static const char *bridge_resolve_modules(const char *requested, const char *dri
          }
       }
    }
+#ifdef _WIN32
+   if (executable[0] && strlen(executable) < capacity) {
+      snprintf(output, capacity, "%s", executable);
+      return output;
+   }
+   const char *installed = ".";
+#else
    const char *installed = "/usr/lib/rustyrig/modules/rrbridge";
+#endif
    if (bridge_driver_exists(installed, driver)) {
       return installed;
    }
@@ -444,6 +472,10 @@ int main(int argc, char **argv) {
       return EXIT_FAILURE;
    }
    // Keep connection diagnostics without logging every audio socket read/write.
+#ifdef _WIN32
+   WSADATA winsock;
+   if (WSAStartup(MAKEWORD(2, 2), &winsock)) return EXIT_FAILURE;
+#endif
    now = time(NULL);
    logger_init("-", false);
 
@@ -467,7 +499,7 @@ int main(int argc, char **argv) {
 
    struct stat module_stat;
 
-   if (directory[0] != '/' || stat(directory, &module_stat) != 0 || !S_ISDIR(module_stat.st_mode)) {
+   if (!g_path_is_absolute(directory) || stat(directory, &module_stat) != 0 || !S_ISDIR(module_stat.st_mode)) {
       Log(LOG_CRIT, "bridge", "Invalid installed bridge module directory '%s'. Install rrbridge modules before starting.", directory);
       bridge_startup_error("bridge module directory missing or inaccessible (install rustyrig-rrbridge)");
       return EXIT_FAILURE;
@@ -482,7 +514,7 @@ int main(int argc, char **argv) {
 
    Log(LOG_INFO, "rrbridge.lifecycle", "bridge=%s driver=%s loading module=%s path=%s",name,driver_name,module,directory);
    if (!rr_load_module(module)) {
-      fprintf(stderr, "rrbridge: cannot load %s.so from %s (check installed module, dependencies and librrprotocol ABI)\n", module, directory);
+      fprintf(stderr, "rrbridge: cannot load %s from %s (check installed module, dependencies and librrprotocol ABI)\n", module, directory);
       bridge_startup_error("could not load SDR driver module (check module package and librrprotocol ABI)");
       return EXIT_FAILURE;
    }
@@ -541,12 +573,20 @@ int main(int argc, char **argv) {
       uint64_t heartbeat = mono_us();
       while (ok && !host.failed) {
          now = time(NULL);
+#ifdef _WIN32
+         WSAPOLLFD fd = {.fd = RRP_BRIDGE_IPC_FD, .events = POLLRDNORM};
+#else
          struct pollfd fd = {.fd = RRP_BRIDGE_IPC_FD, .events = POLLIN};
+#endif
          /* Complex IQ is a high-rate source: ten milliseconds between
           * one 8 KiB TCP read per driver poll caps throughput below 1 MB/s.
           * Short polling keeps a 2.4 MS/s CU8 receiver drainable without
           * busy-spinning pure PCM-only/idle receivers. */
+#ifdef _WIN32
+         int rc = WSAPoll(&fd, 1, (host.caps.flags & RRP_BRIDGE_RX_IQ) ? 1 : 10);
+#else
          int rc = poll(&fd, 1, (host.caps.flags & RRP_BRIDGE_RX_IQ) ? 1 : 10);
+#endif
 
          if (rc < 0 && errno != EINTR) {
             ok = false;
