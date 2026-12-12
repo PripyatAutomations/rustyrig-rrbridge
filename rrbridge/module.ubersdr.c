@@ -17,7 +17,16 @@
 #include <string.h>
 #include <strings.h>
 #include <stdbool.h>
+#ifdef _WIN32
+#include <windows.h>
+#define dlopen(name, flags) ((void *)LoadLibraryA("libopus-0.dll"))
+#define dlsym(handle, symbol) ((void *)GetProcAddress((HMODULE)(handle), symbol))
+#define dlclose(handle) FreeLibrary((HMODULE)(handle))
+#define RTLD_NOW 0
+#define RTLD_LOCAL 0
+#else
 #include <dlfcn.h>
+#endif
 #include <curl/curl.h>
 #include <zlib.h>
 #include <rrbridge/spectrum.row.h>
