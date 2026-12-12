@@ -27,7 +27,7 @@
 #else
 #include <dlfcn.h>
 #endif
-#include <curl/curl.h>
+#include <librustyaxe/http.client.h>
 #include <zlib.h>
 #include <rrbridge/spectrum.row.h>
 
@@ -38,9 +38,11 @@
 typedef struct {
    rrp_sdr_host_t host;
    rr_transport_t *ws,*spectrum_ws;
-   CURLM *multi;
-   CURL *registration;
-   struct curl_slist *registration_headers;
+   GThread *registration_thread;
+   gint registration_done, registration_cancelled;
+   char *registration_proxy;
+   long registration_status;
+   bool registration_ok;
    char registration_url[512], registration_body[256], registration_reply[4096];
    size_t registration_length;
    bool registered;
@@ -113,69 +115,89 @@ static void close_decoder(uber *r) {
 }
 static void fail(uber *r,const char *reason);
 static void spectrum_view(uber *r);
-static size_t registration_recv(char *data,size_t size,size_t n,void *user) {
-   uber *r=user;
-   if (size && n>SIZE_MAX/size) return 0;
-   size_t len=size*n;
-   if (len>=sizeof(r->registration_reply)-r->registration_length) return 0;
-   memcpy(r->registration_reply+r->registration_length,data,len);
-   r->registration_length+=len;
-   r->registration_reply[r->registration_length]=0;
-   return len;
+/* Registration remains nonblocking for the bridge's audio/event loop.
+ * Worker writes its response before setting the atomic done flag; poll joins
+ * before examining it. */
+static gpointer registration_worker(gpointer opaque) {
+   uber *r = opaque;
+   rr_http_request_t req = {
+      .url = r->registration_url, .method = "POST",
+      .body = r->registration_body, .body_length = strlen(r->registration_body),
+      .content_type = "application/json",
+      .user_agent = "RustyRig/rrbridge-ubersdr",
+      .proxy = r->registration_proxy,
+      .connect_timeout_ms = 5000, .timeout_ms = 10000,
+      .max_body = sizeof(r->registration_reply) - 1,
+      .cancelled = &r->registration_cancelled,
+      .allow_http = true
+   };
+   rr_http_response_t result = {0};
+   r->registration_ok = rr_http_perform(&req, &result);
+   r->registration_status = result.status;
+   if (result.body && result.length < sizeof(r->registration_reply)) {
+      memcpy(r->registration_reply, result.body, result.length);
+      r->registration_length = result.length;
+      r->registration_reply[r->registration_length] = 0;
+   }
+   rr_http_response_clear(&result);
+   g_atomic_int_set(&r->registration_done, 1);
+   return NULL;
 }
 static void registration_close(uber *r) {
-   if (r->registration && r->multi) curl_multi_remove_handle(r->multi,r->registration);
-   if (r->registration) curl_easy_cleanup(r->registration);
-   r->registration=NULL;
-   if (r->multi) curl_multi_cleanup(r->multi);
-   r->multi=NULL;
-   curl_slist_free_all(r->registration_headers);
-   r->registration_headers=NULL;
+   if (r->registration_thread) {
+      g_atomic_int_set(&r->registration_cancelled, 1);
+      g_thread_join(r->registration_thread);
+      r->registration_thread = NULL;
+   }
+   g_clear_pointer(&r->registration_proxy, g_free);
+   r->registration_length = 0;
+   r->registration_reply[0] = 0;
+   g_atomic_int_set(&r->registration_done, 0);
+   g_atomic_int_set(&r->registration_cancelled, 0);
 }
 static bool registration_start(uber *r) {
-   if (r->registration || r->registered || r->registration_denied) return false;
-   if (curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) return false;
-   r->multi=curl_multi_init();
-   r->registration=curl_easy_init();
-   if (!r->multi || !r->registration) { registration_close(r); return false; }
-   r->registration_length=0;
-   r->registration_reply[0]=0;
-   r->registration_headers=curl_slist_append(NULL,"Content-Type: application/json");
-   curl_easy_setopt(r->registration,CURLOPT_URL,r->registration_url);
-   curl_easy_setopt(r->registration,CURLOPT_POSTFIELDS,r->registration_body);
-   curl_easy_setopt(r->registration,CURLOPT_USERAGENT,"RustyRig/rrbridge-ubersdr");
-   curl_easy_setopt(r->registration,CURLOPT_HTTPHEADER,r->registration_headers);
-   curl_easy_setopt(r->registration,CURLOPT_FOLLOWLOCATION,0L);
-   curl_easy_setopt(r->registration,CURLOPT_TIMEOUT_MS,10000L);
-   curl_easy_setopt(r->registration,CURLOPT_CONNECTTIMEOUT_MS,5000L);
-   curl_easy_setopt(r->registration,CURLOPT_WRITEFUNCTION,registration_recv);
-   curl_easy_setopt(r->registration,CURLOPT_WRITEDATA,r);
-   const char *proxy=setting(r,"proxy");
-   if (proxy && *proxy) curl_easy_setopt(r->registration,CURLOPT_PROXY,proxy);
-   if (curl_multi_add_handle(r->multi,r->registration)!=CURLM_OK) { registration_close(r); return false; }
+   if (r->registration_thread || r->registered || r->registration_denied) return false;
+   r->registration_length = 0;
+   r->registration_reply[0] = 0;
+   r->registration_ok = false;
+   r->registration_status = 0;
+   g_atomic_int_set(&r->registration_done, 0);
+   g_atomic_int_set(&r->registration_cancelled, 0);
+   const char *proxy = setting(r, "proxy");
+   r->registration_proxy = proxy && *proxy ? g_strdup(proxy) : NULL;
+   r->registration_thread = g_thread_try_new("ubersdr-register", registration_worker, r, NULL);
+   if (!r->registration_thread) {
+      registration_close(r);
+      return false;
+   }
    return true;
 }
 static void registration_poll(uber *r) {
-   if (!r->registration || !r->multi) return;
-   int running=0;
-   CURLMcode code=curl_multi_perform(r->multi,&running);
-   if (code!=CURLM_OK) { registration_close(r); fail(r,"UberSDR registration transport failure"); return; }
-   if (running) return;
-   long status_code=0;
-   curl_easy_getinfo(r->registration,CURLINFO_RESPONSE_CODE,&status_code);
-   dict *reply=json2dict(r->registration_reply);
-   bool allowed=status_code==200 && reply && (!strcmp(dict_get(reply,"allowed","false"),"true") || dict_get_llong(reply,"allowed",0)==1);
-   const char *reason=reply ? dict_get(reply,"reason","") : "";
+   if (!r->registration_thread || !g_atomic_int_get(&r->registration_done)) return;
+   g_thread_join(r->registration_thread);
+   r->registration_thread = NULL;
+   if (!r->registration_ok) {
+      registration_close(r);
+      fail(r, "UberSDR registration transport failure");
+      return;
+   }
+   const long status_code = r->registration_status;
+   dict *reply = json2dict(r->registration_reply);
+   bool allowed = status_code == 200 && reply &&
+      (!strcmp(dict_get(reply, "allowed", "false"), "true") ||
+       dict_get_llong(reply, "allowed", 0) == 1);
+   const char *reason = reply ? dict_get(reply, "reason", "") : "";
    char message[256];
-   snprintf(message,sizeof(message),"UberSDR connection denied (%ld): %s",status_code,*reason?reason:"registration failed");
+   snprintf(message, sizeof(message), "UberSDR connection denied (%ld): %s",
+            status_code, *reason ? reason : "registration failed");
    if (reply) dict_free(reply);
    registration_close(r);
    if (allowed) {
-      r->registered=true;
-      status(r,"UberSDR session authorized; opening receive stream");
+      r->registered = true;
+      status(r, "UberSDR session authorized; opening receive stream");
    } else {
-      r->registration_denied=true;
-      fail(r,message);
+      r->registration_denied = true;
+      fail(r, message);
    }
 }
 static bool open_decoder(uber *r) {
@@ -563,7 +585,7 @@ static void poll_receiver(void *instance) {
    uber *r=instance;
    if (!r || !r->started || r->stopping) return;
    uint64_t now=mono_us();
-   if (!r->registered && !r->registration_denied && !r->registration && now>=r->retry) {
+   if (!r->registered && !r->registration_denied && !r->registration_thread && now>=r->retry) {
       if (!registration_start(r)) { fail(r,"Unable to start UberSDR session registration"); r->registration_denied=true; }
    }
    registration_poll(r);
