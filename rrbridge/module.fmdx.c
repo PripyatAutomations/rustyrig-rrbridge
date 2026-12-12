@@ -5,7 +5,7 @@
 #include <librrprotocol/bridge.sdr.h>
 #include <librrprotocol/bridge.media.h>
 #include <rrbridge/fmdx.sweep.h>
-#include <curl/curl.h>
+#include <librustyaxe/http.client.h>
 #include <librustyaxe/core.h>
 #include <librustyaxe/module.h>
 #include <librustyaxe/transport.wss.h>
@@ -44,9 +44,12 @@ typedef struct {
    rrp_sdr_host_t host;
    rr_transport_t *audio, *control;
    char audio_url[640], text_url[640], spectrum_url[640];
-   CURLM *wf_multi;
-   CURL *wf_easy;
-   struct curl_slist *wf_headers;
+   GThread *wf_thread;
+   gint wf_done, wf_cancelled;
+   char *wf_proxy, *wf_result_body;
+   size_t wf_result_length;
+   long wf_result_status;
+   bool wf_result_ok;
    char wf_body[FMDX_WF_HTTP_MAX + 1u];
    size_t wf_length;
    uint64_t wf_due, wf_last_update;
@@ -78,54 +81,56 @@ static void report(fmdx_receiver *r, const char *message) {
 /* Spectrum Graph scans are read-only cached RF samples, never native live
  * FFT. The plug-in endpoint returns cached sd="kHz=signal,..." pairs.
  * It must NEVER receive a scan or tuning command from this path. */
-static size_t spectrum_recv(char *ptr, size_t size, size_t nmemb, void *opaque) {
+/* HTTP is synchronous in the shared API, but never on the bridge poll
+ * thread. The worker writes only its private result; poll joins before read. */
+static gpointer spectrum_worker(gpointer opaque) {
    fmdx_receiver *r = opaque;
-   if (!r || (size && nmemb > SIZE_MAX / size)) return 0;
-   size_t len = size * nmemb;
-   if (len > FMDX_WF_HTTP_MAX - r->wf_length) return 0;
-   memcpy(r->wf_body + r->wf_length, ptr, len);
-   r->wf_length += len;
-   r->wf_body[r->wf_length] = 0;
-   return len;
+   const char *headers[] = {"X-Plugin-Name: SpectrumGraphPlugin"};
+   rr_http_request_t req = {
+      .url = r->spectrum_url,
+      .user_agent = "RustyRig/rrbridge-fmdx",
+      .proxy = r->wf_proxy,
+      .headers = headers, .header_count = 1,
+      .connect_timeout_ms = 3000, .timeout_ms = 5000,
+      .max_body = FMDX_WF_HTTP_MAX, .cancelled = &r->wf_cancelled,
+      .allow_http = true
+   };
+   rr_http_response_t result = {0};
+   r->wf_result_ok = rr_http_perform(&req, &result);
+   r->wf_result_status = result.status;
+   r->wf_result_length = result.length;
+   r->wf_result_body = g_steal_pointer(&result.body);
+   rr_http_response_clear(&result);
+   g_atomic_int_set(&r->wf_done, 1);
+   return NULL;
 }
 static void spectrum_close(fmdx_receiver *r) {
-   if (r->wf_easy) {
-      if (r->wf_multi) curl_multi_remove_handle(r->wf_multi, r->wf_easy);
-      curl_easy_cleanup(r->wf_easy);
-      r->wf_easy = NULL;
+   if (r->wf_thread) {
+      g_atomic_int_set(&r->wf_cancelled, 1);
+      g_thread_join(r->wf_thread);
+      r->wf_thread = NULL;
    }
-   if (r->wf_multi) {
-      curl_multi_cleanup(r->wf_multi);
-      r->wf_multi = NULL;
-   }
-   curl_slist_free_all(r->wf_headers);
-   r->wf_headers = NULL;
+   g_clear_pointer(&r->wf_result_body, g_free);
+   g_clear_pointer(&r->wf_proxy, g_free);
+   r->wf_result_length = 0;
    r->wf_length = 0;
+   g_atomic_int_set(&r->wf_done, 0);
+   g_atomic_int_set(&r->wf_cancelled, 0);
 }
 static bool spectrum_start(fmdx_receiver *r) {
-   if (!r->waterfall_enabled || r->wf_easy || !r->spectrum_url[0]) return false;
-   if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return false;
-   r->wf_multi = curl_multi_init();
-   r->wf_easy = curl_easy_init();
-   r->wf_headers = curl_slist_append(NULL, "X-Plugin-Name: SpectrumGraphPlugin");
-   if (!r->wf_multi || !r->wf_easy || !r->wf_headers) {
-      spectrum_close(r);
-      return false;
-   }
+   if (!r->waterfall_enabled || r->wf_thread || !r->spectrum_url[0]) return false;
    r->wf_length = 0;
    r->wf_body[0] = 0;
-   curl_easy_setopt(r->wf_easy, CURLOPT_URL, r->spectrum_url);
-   curl_easy_setopt(r->wf_easy, CURLOPT_HTTPHEADER, r->wf_headers);
-   curl_easy_setopt(r->wf_easy, CURLOPT_USERAGENT, "RustyRig/rrbridge-fmdx");
-   curl_easy_setopt(r->wf_easy, CURLOPT_WRITEFUNCTION, spectrum_recv);
-   curl_easy_setopt(r->wf_easy, CURLOPT_WRITEDATA, r);
-   curl_easy_setopt(r->wf_easy, CURLOPT_NOSIGNAL, 1L);
-   curl_easy_setopt(r->wf_easy, CURLOPT_FOLLOWLOCATION, 0L);
-   curl_easy_setopt(r->wf_easy, CURLOPT_CONNECTTIMEOUT_MS, 3000L);
-   curl_easy_setopt(r->wf_easy, CURLOPT_TIMEOUT_MS, 5000L);
+   r->wf_result_body = NULL;
+   r->wf_result_length = 0;
+   r->wf_result_status = 0;
+   r->wf_result_ok = false;
+   g_atomic_int_set(&r->wf_done, 0);
+   g_atomic_int_set(&r->wf_cancelled, 0);
    const char *proxy = setting(r, "proxy");
-   if (proxy && *proxy) curl_easy_setopt(r->wf_easy, CURLOPT_PROXY, proxy);
-   if (curl_multi_add_handle(r->wf_multi, r->wf_easy) != CURLM_OK) {
+   r->wf_proxy = proxy && *proxy ? g_strdup(proxy) : NULL;
+   r->wf_thread = g_thread_try_new("fmdx-spectrum", spectrum_worker, r, NULL);
+   if (!r->wf_thread) {
       spectrum_close(r);
       return false;
    }
@@ -133,28 +138,24 @@ static bool spectrum_start(fmdx_receiver *r) {
 }
 static void spectrum_poll(fmdx_receiver *r, uint64_t now) {
    if (!r->waterfall_enabled) {
-      if (r->wf_easy || r->wf_multi) spectrum_close(r);
+      if (r->wf_thread || r->wf_result_body) spectrum_close(r);
       return;
    }
-   if (!r->wf_easy) {
+   if (!r->wf_thread) {
       if (now < r->wf_due) return;
       r->wf_due = now + FMDX_WF_RETRY_US;
       (void)spectrum_start(r);
       return;
    }
-   int running = 0;
-   CURLMcode code = curl_multi_perform(r->wf_multi, &running);
-   if (code == CURLM_OK && running) return;
-   CURLMsg *message = NULL;
-   int remaining = 0;
-   CURLcode result = CURLE_FAILED_INIT;
-   while (r->wf_multi && (message = curl_multi_info_read(r->wf_multi, &remaining))) {
-      if (message->msg == CURLMSG_DONE && message->easy_handle == r->wf_easy)
-         result = message->data.result;
+   if (!g_atomic_int_get(&r->wf_done)) return;
+   g_thread_join(r->wf_thread);
+   r->wf_thread = NULL;
+   const long status = r->wf_result_ok ? r->wf_result_status : 0;
+   if (r->wf_result_body && r->wf_result_length <= FMDX_WF_HTTP_MAX) {
+      memcpy(r->wf_body, r->wf_result_body, r->wf_result_length);
+      r->wf_length = r->wf_result_length;
+      r->wf_body[r->wf_length] = 0;
    }
-   long status = 0;
-   if (code == CURLM_OK && result == CURLE_OK)
-      curl_easy_getinfo(r->wf_easy, CURLINFO_RESPONSE_CODE, &status);
    if (status == 200 && r->wf_length) {
       dict *json = json2dict(r->wf_body);
       if (json) {
