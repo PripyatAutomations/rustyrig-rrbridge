@@ -1,11 +1,19 @@
 #!/usr/bin/make -f
 export DH_VERBOSE = 1
 
+# Network transports are always built; USB RTL hardware is opt-in at
+# package selection time. The no-rtlsdr build profile also works without
+# librtlsdr, Liquid-DSP or FFTW development headers installed.
+RRBRIDGE_WITH_RTL := $(if $(filter pkg.rustyrig.no-rtlsdr,$(DEB_BUILD_PROFILES)),false,true)
+RRBRIDGE_RTL_EXCLUDE := $(if $(filter true,$(RRBRIDGE_WITH_RTL)),,-Nrustyrig-rrbridge-rtlsdr)
+RRBRIDGE_MODULEDIR := /usr/lib/rustyrig/modules/rrbridge
+RRBRIDGE_LIBEXECDIR := /usr/libexec/rustyrig
+
 %:
-	dh $@
+	dh $@ $(RRBRIDGE_RTL_EXCLUDE)
 
 override_dh_auto_build:
-	$(MAKE) all USE_RTLSDR=true
+	$(MAKE) all USE_RTLSDR=$(RRBRIDGE_WITH_RTL)
 
 override_dh_auto_test:
 	:
@@ -14,4 +22,13 @@ override_dh_auto_clean:
 	$(MAKE) clean
 
 override_dh_auto_install:
-	$(MAKE) install USE_RTLSDR=true DESTDIR=$(CURDIR)/debian/rustyrig-rrbridge
+	# Keep network transports independent from local USB ownership/permissions.
+	$(MAKE) install USE_RTLSDR=false DESTDIR=$(CURDIR)/debian/rustyrig-rrbridge
+ifeq ($(RRBRIDGE_WITH_RTL),true)
+	# The hardware helper is compiled using the same Makefile but its
+	# runtime and privileged udev/modprobe configuration live only in the
+	# explicit -rtlsdr package, never the general network bridge.
+	install -Dm755 bin/rrsdr debian/rustyrig-rrbridge-rtlsdr$(RRBRIDGE_LIBEXECDIR)/rrsdr
+	install -Dm644 packaging/60-rustyrig-rtl-sdr.rules debian/rustyrig-rrbridge-rtlsdr/usr/lib/udev/rules.d/60-rustyrig-rtl-sdr.rules
+	install -Dm644 packaging/rtl-sdr-blacklist.conf debian/rustyrig-rrbridge-rtlsdr/usr/lib/modprobe.d/rustyrig-rtl-sdr.conf
+endif
