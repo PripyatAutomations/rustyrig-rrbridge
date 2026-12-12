@@ -19,7 +19,12 @@
 #include <ctype.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#endif
 
 #define KIWI_QUEUE_MAX 16384
 #define KIWI_WF_TIMEOUT_US UINT64_C(15000000)
