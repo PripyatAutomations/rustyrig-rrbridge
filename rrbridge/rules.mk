@@ -34,7 +34,7 @@ bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.rtl_tc
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
 # FM-DX MP3 WebSocket transport with optional read-only RF scan snapshots.
-# ffmpeg stays optional at runtime; libcurl handles nonblocking Spectrum Graph reads.
+# ffmpeg stays optional at runtime; RustyAxe HTTP workers keep reads nonblocking.
 extra_clean += ${BUILD_DIR}/rrbridge/module.fmdx.o
 ${BUILD_DIR}/rrbridge/module.fmdx.o: rrbridge/module.fmdx.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
 	@mkdir -p $(dir $@)
@@ -43,7 +43,7 @@ ${BUILD_DIR}/rrbridge/module.fmdx.o: rrbridge/module.fmdx.c ${BUILD_HEADERS} ${O
 bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.fmdx.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
-	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe -lcurl ${MEDIA_LDFLAGS}
+	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
 # NovaSDR native Opus/ADPCM WebSocket receive bridge. Opus loads at runtime.
 extra_clean += ${BUILD_DIR}/rrbridge/module.novasdr.o
 ${BUILD_DIR}/rrbridge/module.novasdr.o: rrbridge/module.novasdr.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
@@ -63,7 +63,7 @@ ${BUILD_DIR}/rrbridge/module.ubersdr.o: rrbridge/module.ubersdr.c ${BUILD_HEADER
 bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.ubersdr.o ${librrprotocol} ${librustyaxe}
 	@mkdir -p bin
 	@echo "[link] $@"
-	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe $(BRIDGE_DLOPEN_LIB) -lcurl -lz ${MEDIA_LDFLAGS}
+	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe $(BRIDGE_DLOPEN_LIB) -lz ${MEDIA_LDFLAGS}
 # Native SpyServer v2 complex IQ and on-demand RF waterfall.
 extra_clean += ${BUILD_DIR}/rrbridge/module.spyserver.o
 ${BUILD_DIR}/rrbridge/module.spyserver.o: rrbridge/module.spyserver.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
@@ -99,7 +99,7 @@ test-rrbridge-openwebrx:
 .PHONY: test-rrbridge-fmdx
 test-rrbridge-fmdx:
 	@mkdir -p ${BUILD_DIR}/rrbridge
-	$(Q)${CC} ${MEDIA_CFLAGS} -I. $(shell $(PKG_CONFIG) --cflags libcurl) -o ${BUILD_DIR}/rrbridge/test.fmdx rrbridge/tests/fmdx_audio.c ${MEDIA_LDFLAGS} $(shell $(PKG_CONFIG) --libs libcurl)
+	$(Q)${CC} ${MEDIA_CFLAGS} -I.  -o ${BUILD_DIR}/rrbridge/test.fmdx rrbridge/tests/fmdx_audio.c ${MEDIA_LDFLAGS} 
 	@${BUILD_DIR}/rrbridge/test.fmdx
 
 # Real MP3 decode, separate L/R tones, native 48 kHz stereo, no network.
@@ -112,9 +112,9 @@ test-rrbridge-fmdx-mp3:
 			-f lavfi -i 'sine=frequency=3000:sample_rate=48000:duration=3' \
 			-filter_complex '[0:a][1:a]amerge=inputs=2' -ac 2 -ar 48000 \
 			-c:a libmp3lame -b:a 192k ${BUILD_DIR}/rrbridge/test.fmdx.mp3 || exit 1; \
-		${CC} ${MEDIA_CFLAGS} -I. $(shell $(PKG_CONFIG) --cflags libcurl) \
+		${CC} ${MEDIA_CFLAGS} -I.  \
 			-o ${BUILD_DIR}/rrbridge/test.fmdx_mp3 rrbridge/tests/fmdx_mp3.c \
-			${MEDIA_LDFLAGS} $(shell $(PKG_CONFIG) --libs libcurl) || exit 1; \
+			${MEDIA_LDFLAGS}  || exit 1; \
 		${BUILD_DIR}/rrbridge/test.fmdx_mp3 ${BUILD_DIR}/rrbridge/test.fmdx.mp3; \
 	else echo 'SKIP: ffmpeg is needed for FM-DX MP3 decode integration'; fi
 

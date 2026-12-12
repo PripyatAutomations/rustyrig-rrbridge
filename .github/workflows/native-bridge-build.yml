@@ -89,4 +89,11 @@ jobs:
           for module in rrbridge-kiwi.so rrbridge-openwebrx.so rrbridge-fmdx.so; do
             ! readelf -d "rrpk/src/rustyrig-rrbridge/bin/$module" | grep -Ei 'librtlsdr|libliquid|libfftw'
           done
+          # Runtime HTTP is optional and owned by librustyaxe-http-curl,
+          # never a DT_NEEDED requirement of FM-DX or UberSDR modules.
+          for module in rrbridge-fmdx.so rrbridge-ubersdr.so; do
+            ! readelf -d "rrpk/src/rustyrig-rrbridge/bin/$module" | grep -E 'NEEDED.*libcurl'
+          done
+          ! dpkg-deb --field "$network" Depends | grep -E '(^|[, ])libcurl'
+          echo 'PASS: network SDR bridges depend on optional RustyAxe HTTP provider, not libcurl'
           echo 'PASS: optional RTL-SDR hardware isolated from network bridge'

@@ -1,3 +1,12 @@
+rustyrig-rrbridge (1.0.9~split3) testing; urgency=medium
+
+  * Route nonblocking FM-DX spectrum snapshots and UberSDR registration through
+    the backend-neutral RustyAxe HTTP service using cancellable worker threads.
+    Remove direct libcurl SDK and ELF dependencies from receiver modules.
+    Preserve bounded HTTP responses, public metadata policy and PCM polling.
+
+ -- Pripyat Automations <dangerousdevices@istabpeople.com>  Sat, 12 Dec 2026 16:00:00 -0500
+
 rustyrig-rrbridge (1.0.9~split2) testing; urgency=medium
 
   * Split optional RTL-SDR USB/FFT/Liquid-DSP worker and hardware
