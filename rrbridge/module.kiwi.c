@@ -91,7 +91,23 @@ static const char *setting(struct kiwi_instance *k, const char *key) {
 #define RRBRIDGE_VERSION "unknown"
 #endif
 #endif
-#define KIWI_DEFAULT_USER_AGENT "RustyRig Remote rrclient v" RRBRIDGE_VERSION " (+https://github.com/PripyatAutomations/rustyrig-rrbridge)"
+/* Send one identifying UA for both Kiwi SND and W/F. */
+#if defined(__x86_64__) || defined(_M_X64)
+#define KIWI_CPU_TYPE "x86_64"
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define KIWI_CPU_TYPE "aarch64"
+#elif defined(__i386__) || defined(_M_IX86)
+#define KIWI_CPU_TYPE "i386"
+#elif defined(__arm__) || defined(_M_ARM)
+#define KIWI_CPU_TYPE "arm"
+#elif defined(__riscv) && (__riscv_xlen == 64)
+#define KIWI_CPU_TYPE "riscv64"
+#elif defined(__powerpc64__)
+#define KIWI_CPU_TYPE "ppc64"
+#else
+#define KIWI_CPU_TYPE "unknown-cpu"
+#endif
+#define KIWI_DEFAULT_USER_AGENT "Rustyrig Remote " RRBRIDGE_VERSION " on " KIWI_CPU_TYPE ". https://github.com/PripyatAutomations/rustyrig-fw"
 /* [bridge:<name>] user-agent overrides [bridge] user-agent, whose config
  * key is bridge.user-agent. Snapshot once per SND connection attempt. */
 static bool kiwi_set_user_agent(struct kiwi_instance *k) {
