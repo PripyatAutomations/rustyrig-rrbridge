@@ -2,7 +2,7 @@
 # rr_transport client. No Mongoose transport exists in this bridge.
 ifneq ($(OS),DARWIN)
 ifeq (${PLATFORM},posix)
-rrbridge_modules := bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-spyserver$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-novasdr$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX)
+rrbridge_modules := bin/rrbridge-kiwi$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-websdr$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-rtl_tcp$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-spyserver$(BRIDGE_MODULE_SUFFIX) $(if $(filter WIN64,$(OS)),,bin/rrbridge-fmdx$(BRIDGE_MODULE_SUFFIX)) bin/rrbridge-novasdr$(BRIDGE_MODULE_SUFFIX) bin/rrbridge-ubersdr$(BRIDGE_MODULE_SUFFIX)
 bins += ${rrbridge_modules}
 extra_clean += ${BUILD_DIR}/rrbridge/module.kiwi.o ${rrbridge_modules}
 ${BUILD_DIR}/rrbridge/module.kiwi.o: rrbridge/module.kiwi.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
@@ -23,6 +23,18 @@ bin/rrbridge-openwebrx$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.open
 	@mkdir -p bin
 	@echo "[link] $@"
 	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
+# Classic WebSDR is restricted to explicitly operator-authorized endpoints.
+# The experimental parser has no runtime Python/Node/WebKit dependency.
+extra_clean += ${BUILD_DIR}/rrbridge/module.websdr.o
+${BUILD_DIR}/rrbridge/module.websdr.o: rrbridge/module.websdr.c rrbridge/websdr.codec.h ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
+	@mkdir -p $(dir $@)
+	@echo "[compile] $< => $@"
+	$(Q)${CC} ${MEDIA_CFLAGS} -fPIC -c -o $@ $<
+bin/rrbridge-websdr$(BRIDGE_MODULE_SUFFIX): ${BUILD_DIR}/rrbridge/module.websdr.o ${librrprotocol} ${librustyaxe}
+	@mkdir -p bin
+	@echo "[link] $@"
+	$(Q)${CC} ${LIB_LDFLAGS} -o $@ $< -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
+
 # Network-only rtl_tcp exposes typed CU8 IQ; DSP stays in shared host graph.
 extra_clean += ${BUILD_DIR}/rrbridge/module.rtl_tcp.o
 ${BUILD_DIR}/rrbridge/module.rtl_tcp.o: rrbridge/module.rtl_tcp.c ${BUILD_HEADERS} ${OBJECT_ORDER_ONLY}
@@ -95,6 +107,13 @@ test-rrbridge-openwebrx:
 	$(Q)${CC} ${MEDIA_CFLAGS} -Wno-unknown-warning-option -Wall -Wextra $(RR_WARNING_FLAGS) -I. -o ${BUILD_DIR}/rrbridge/test.openwebrx rrbridge/module.openwebrx.c rrbridge/tests/openwebrx.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
 	@${BUILD_DIR}/rrbridge/test.openwebrx
 
+# Entire WebSDR codec regression test is pure C, no network or Python.
+.PHONY: test-rrbridge-websdr
+test-rrbridge-websdr:
+	@mkdir -p ${BUILD_DIR}/rrbridge
+	$(Q)${CC} ${CFLAGS} -I. -o ${BUILD_DIR}/rrbridge/test.websdr rrbridge/tests/websdr_audio.c
+	@${BUILD_DIR}/rrbridge/test.websdr
+
 # Native FM-DX decoder and stereo frame-boundary tests (no live receiver).
 .PHONY: test-rrbridge-fmdx
 test-rrbridge-fmdx:
@@ -148,5 +167,5 @@ endif
 
 .PHONY: check-rrbridge-native
 check-rrbridge-native:
-	@! grep -En 'mongoose\.h|\bmg_[[:alnum:]_]+\b|\bMG_EV_' rrbridge/main.c rrbridge/module.kiwi.c rrbridge/module.openwebrx.c rrbridge/module.rtl_tcp.c rrbridge/module.spyserver.c rrbridge/module.fmdx.c || { echo 'Unexpected Mongoose dependency in rrbridge' >&2; exit 1; }
+	@! grep -En 'mongoose\.h|\bmg_[[:alnum:]_]+\b|\bMG_EV_' rrbridge/main.c rrbridge/module.kiwi.c rrbridge/module.openwebrx.c rrbridge/module.websdr.c rrbridge/module.rtl_tcp.c rrbridge/module.spyserver.c rrbridge/module.fmdx.c || { echo 'Unexpected Mongoose dependency in rrbridge' >&2; exit 1; }
 
