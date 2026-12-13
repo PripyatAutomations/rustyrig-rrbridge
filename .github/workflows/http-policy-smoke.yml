@@ -1,0 +1,36 @@
+name: SDR HTTP 403/429 policy (offline)
+on:
+  pull_request:
+    paths: ['rrbridge/http.policy.h', 'rrbridge/module.*.c', 'rrbridge/tests/http_policy.c', '.github/workflows/http-policy-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test rejection classifications and metadata with fake ABI, no internet
+        run: |
+          mkdir -p /tmp/rrpolicy-include/librrprotocol
+          cat > /tmp/rrpolicy-include/librrprotocol/bridge.sdr.h <<'EOF'
+          #ifndef FAKE_BRIDGE_H
+          #define FAKE_BRIDGE_H
+          typedef struct {
+            void *user;
+            void (*status)(void *,const char *);
+            void (*metadata)(void *,const char *,const char *);
+          } rrp_sdr_host_t;
+          #endif
+          EOF
+          cc -std=c11 -Wall -Wextra -Werror -I/tmp/rrpolicy-include rrbridge/tests/http_policy.c -o /tmp/http_policy
+          /tmp/http_policy
+      - name: Check every HTTP/WebSocket receiver imports shared refusal policy
+        run: |
+          for bridge in kiwi openwebrx fmdx novasdr ubersdr; do
+            grep -q '#include "http.policy.h"' "rrbridge/module.${bridge}.c"
+            grep -q 'rr_bridge_http_report' "rrbridge/module.${bridge}.c"
+          done
