@@ -32,7 +32,7 @@ typedef struct {
    rr_transport_t *stream;
    rr_http_async_t *tune_job;
    rr_websdr_audio_t decoder;
-   char base[640], stream_url[680], tune_url[850], mode[12];
+   char base[640], stream_url[680], tune_url[850], mode[12], desired_mode[12];
    uint64_t hz, desired_hz, request, last_audio, retry_at, deadline;
    unsigned attempts;
    bool enabled, started, stopped, online, ever_audio, terminal, tune_pending;
@@ -78,24 +78,42 @@ static void tune_complete(websdr_receiver *r, bool success) {
       r->host.complete(r->host.user, r->request, success);
    r->request = 0;
 }
-static bool mode_supported(const char *name) {
-   /* Current independent HTTP request fixture confirms USB only.
-    * Do not invent numeric mode codes for AM/LSB/CW. */
-   return name && !strcasecmp(name, "USB");
+/* Independent WebSDR-compatible server's query protocol: SSB uses mode=0
+ * and passband sign; AM=1, synchronous AM=2, FM=4. The source does
+ * not define a distinct CW demodulator, so CW is a narrow USB filter. */
+static bool mode_params(const char *name, unsigned *mode,
+                        const char **lo, const char **hi) {
+   if (!name || !mode || !lo || !hi) return false;
+   if (!strcasecmp(name,"USB")) { *mode=0; *lo="0.30"; *hi="2.80"; }
+   else if (!strcasecmp(name,"LSB")) { *mode=0; *lo="-2.80"; *hi="-0.30"; }
+   else if (!strcasecmp(name,"AM")) { *mode=1; *lo="-4.90"; *hi="4.90"; }
+   else if (!strcasecmp(name,"SAM")) { *mode=2; *lo="-4.90"; *hi="4.90"; }
+   else if (!strcasecmp(name,"FM") || !strcasecmp(name,"NFM")) {
+      *mode=4; *lo="-6.25"; *hi="6.25";
+   } else if (!strcasecmp(name,"CW")) {
+      *mode=0; *lo="0.30"; *hi="0.70";
+   } else return false;
+   return true;
 }
-static bool make_tune_url(websdr_receiver *r, uint64_t hz,
+static bool mode_supported(const char *name) {
+   unsigned value; const char *low, *high;
+   return mode_params(name,&value,&low,&high);
+}
+static bool make_tune_url(websdr_receiver *r, uint64_t hz, const char *mode,
                           char *url, size_t capacity) {
-   if (!hz || hz > UINT64_C(10000000000)) return false;
+   unsigned id; const char *lo, *hi;
+   if (!hz || hz > UINT64_C(10000000000) ||
+       !mode_params(mode,&id,&lo,&hi)) return false;
    int n = snprintf(url, capacity,
        "%s/~~param?f=%" PRIu64 ".%03" PRIu64
-       "&band=0&lo=0.30&hi=2.80&mode=0",
-       r->base, hz / 1000u, hz % 1000u);
+       "&band=0&lo=%s&hi=%s&mode=%u",
+       r->base, hz / 1000u, hz % 1000u, lo, hi, id);
    return n > 0 && (size_t)n < capacity;
 }
-static bool queue_tune(websdr_receiver *r, uint64_t hz) {
+static bool queue_tune(websdr_receiver *r, uint64_t hz, const char *mode) {
    if (r->tune_job || !r->stream ||
        rr_transport_state(r->stream) != RR_TRANSPORT_OPEN ||
-       !make_tune_url(r, hz, r->tune_url, sizeof(r->tune_url)))
+       !make_tune_url(r, hz, mode, r->tune_url, sizeof(r->tune_url)))
       return false;
    const char *proxy = setting(r, "proxy");
    rr_http_request_t req = {
@@ -111,6 +129,7 @@ static bool queue_tune(websdr_receiver *r, uint64_t hz) {
       return false;
    }
    r->desired_hz = hz;
+   snprintf(r->desired_mode, sizeof(r->desired_mode), "%s", mode);
    r->tune_pending = false;
    return true;
 }
@@ -211,6 +230,7 @@ static void *websdr_create(const rrp_sdr_host_t *host) {
    r->host = *host;
    rr_websdr_audio_init(&r->decoder);
    snprintf(r->mode, sizeof(r->mode), "USB");
+   snprintf(r->desired_mode, sizeof(r->desired_mode), "USB");
    r->hz = UINT64_C(7100000);
    return r;
 }
@@ -232,7 +252,7 @@ static bool websdr_caps(void *ctx, rrp_sdr_capabilities_t *out) {
    *out = (rrp_sdr_capabilities_t){
       .rx = true, .rx_audio = true, .rx_waterfall = false,
       .rx_min_hz = 1, .rx_max_hz = UINT64_C(10000000000),
-      .rx_modes = "USB"
+      .rx_modes = "USB LSB AM SAM NFM FM CW"
    };
    return true;
 }
@@ -267,6 +287,8 @@ static bool websdr_start(void *ctx) {
       if (errno || end == freq || *end || !value || value > UINT64_C(10000000000)) return false;
       r->hz = value;
    }
+   if (mode && *mode)
+      snprintf(r->desired_mode, sizeof(r->desired_mode), "%s", mode);
    bool tls = enabled(secure);
    /* An optional station root is canonicalized before endpoint suffixes. */
    char normalized[104] = {0};
@@ -319,7 +341,7 @@ static void websdr_poll(void *ctx) {
    }
    if (r->tune_pending && r->stream &&
        rr_transport_state(r->stream) == RR_TRANSPORT_OPEN &&
-       !r->tune_job && !queue_tune(r, r->desired_hz ? r->desired_hz : r->hz))
+       !r->tune_job && !queue_tune(r, r->desired_hz ? r->desired_hz : r->hz, r->desired_mode))
       fail(r, "WebSDR HTTP tuning request failed to start", true);
    if (r->tune_job && rr_http_async_ready(r->tune_job)) {
       rr_http_response_t response = {0};
@@ -334,6 +356,7 @@ static void websdr_poll(void *ctx) {
             if (denied) fail(r, "WebSDR station rejected alternate HTTP control", true);
          } else {
             r->hz = r->desired_hz;
+            snprintf(r->mode, sizeof(r->mode), "%s", r->desired_mode);
             tune_complete(r, true);
             if (r->online) state(r, true);
          }
@@ -360,7 +383,7 @@ static bool websdr_tune(void *ctx, uint64_t hz, const char *mode,
                         char *out, size_t capacity) {
    websdr_receiver *r = ctx;
    if (!r || !mode_supported(mode) || !out || !capacity) return false;
-   return make_tune_url(r, hz, out, capacity);
+   return make_tune_url(r, hz, mode, out, capacity);
 }
 static bool websdr_set(void *ctx, uint64_t request, uint64_t hz, const char *mode) {
    websdr_receiver *r = ctx;
@@ -368,7 +391,7 @@ static bool websdr_set(void *ctx, uint64_t request, uint64_t hz, const char *mod
        r->request || r->tune_job || !r->stream ||
        rr_transport_state(r->stream) != RR_TRANSPORT_OPEN) return false;
    r->request = request;
-   if (!queue_tune(r, hz)) {
+   if (!queue_tune(r, hz, mode)) {
       r->request = 0;
       return false;
    }
