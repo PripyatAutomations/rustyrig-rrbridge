@@ -109,7 +109,7 @@ static inline bool rr_websdr_compressed(rr_websdr_audio_t *d,
       unsigned scale_shift = (magnitude >= quant_limit[gain]) +
                              (magnitude >= quant_limit[gain - 1]);
       if (scale_shift >= gain) scale_shift = gain - 1;
-      int64_t residual = (word >> (33u - gain)) & (UINT32_MAX << scale_shift);
+      int64_t residual = ((word >> 16) >> (17u - gain)) & (UINT32_MAX << scale_shift);
       residual += (int64_t)magnitude << (gain - 1);
       if (word & (UINT32_C(1) << (32u - gain + scale_shift))) {
          residual |= (INT64_C(1) << scale_shift) - 1;
