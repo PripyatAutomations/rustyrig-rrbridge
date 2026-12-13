@@ -155,7 +155,7 @@ static void registration_poll(uber *r) {
    }
    long status_code = response.status;
    if (rr_bridge_http_report(&r->host,"ubersdr",r->registration_url,status_code,
-         response.body && response.length ? response.body : "registration rejected",true)) {
+         "registration request rejected",true)) {
       r->registration_denied=true;
       r->http_denied=true;
       r->terminal_reported=true;
