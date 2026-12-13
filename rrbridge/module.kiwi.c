@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Kiwi-specific networking and wire protocol; no client/UI state belongs here.
 #include "build_config.h"
+#include "http.policy.h"
 #include <librrprotocol/bridge.sdr.h>
 #include <rrbridge/spectrum.row.h>
 #include <librustyaxe/core.h>
@@ -779,7 +780,7 @@ static void waterfall_ws(rr_transport_t *t, enum rr_transport_event event, rr_tr
    } else if (event == RR_TRANSPORT_EVENT_ERROR && t == k->waterfall) {
       const char *reason = data ? (const char *)data : "unknown";
       int status = rr_kiwi_http_rejection(reason);
-      if (rr_kiwi_terminal_http_status(status)) {
+      if (rr_bridge_http_report(&k->host,"kiwi",k->url,status,reason,false)) {
          k->waterfall_gave_up = true;
          char detail[160];
          snprintf(detail,sizeof(detail),"Kiwi waterfall denied (HTTP %d); stopping W/F retries; audio unaffected",status);
@@ -840,6 +841,11 @@ static void websocket(rr_transport_t *t, enum rr_transport_event event, rr_trans
    } else if (event == RR_TRANSPORT_EVENT_ERROR && !k->closing) {
       char detail[200];
       snprintf(detail, sizeof(detail), "Kiwi WebSocket: %.*s", (int)(len < 150 ? len : 150), data ? (const char *)data : "unknown");
+      if (rr_bridge_http_report(&k->host,"kiwi",k->url,
+           rr_bridge_http_status(detail),detail,true)) {
+         k->terminal_rejection=true;
+         k->retry=UINT64_MAX;
+      }
       fail(k, detail);
    } else if (event == RR_TRANSPORT_EVENT_CLOSE && t == k->connection) {
       if (!k->closing) {
