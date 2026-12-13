@@ -124,7 +124,7 @@ static void spectrum_poll(fmdx_receiver *r, uint64_t now) {
       r->wf_body[r->wf_length] = 0;
    }
    if (rr_bridge_http_report(&r->host,"fmdx",r->spectrum_url,status,
-         response.body && response.length ? response.body : "spectrum HTTP request rejected",false))
+         r->wf_length ? r->wf_body : "spectrum HTTP request rejected",false))
       r->spectrum_denied=true;
    rr_http_response_clear(&response);
    if (status == 200 && r->wf_length) {
