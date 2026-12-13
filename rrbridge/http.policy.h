@@ -16,6 +16,7 @@ static inline int rr_bridge_http_status(const char *message) {
    const char *p = strstr(message,"WebSocket HTTP handshake rejected (");
    if (!p) return 0;
    p += sizeof("WebSocket HTTP handshake rejected (")-1;
+   if (strlen(p)!=4) return 0;
    if (!isdigit((unsigned char)p[0]) || !isdigit((unsigned char)p[1]) ||
        !isdigit((unsigned char)p[2]) || p[3]!=')') return 0;
    int status=(p[0]-'0')*100+(p[1]-'0')*10+p[2]-'0';
