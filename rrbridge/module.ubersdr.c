@@ -154,20 +154,20 @@ static void registration_poll(uber *r) {
       return;
    }
    long status_code = response.status;
-   if (rr_bridge_http_report(&r->host,"ubersdr",r->registration_url,status_code,
-         "registration request rejected",true)) {
-      r->registration_denied=true;
-      r->http_denied=true;
-      r->terminal_reported=true;
-      rr_http_response_clear(&response);
-      return;
-   }
    if (response.body && response.length < sizeof(r->registration_reply)) {
       memcpy(r->registration_reply, response.body, response.length);
       r->registration_length = response.length;
       r->registration_reply[r->registration_length] = 0;
    }
+   bool denied=rr_bridge_http_report(&r->host,"ubersdr",r->registration_url,status_code,
+           r->registration_reply[0] ? r->registration_reply : "registration request rejected",true);
    rr_http_response_clear(&response);
+   if (denied) {
+      r->registration_denied=true;
+      r->http_denied=true;
+      r->terminal_reported=true;
+      return;
+   }
    dict *reply = json2dict(r->registration_reply);
    val_type_t allowed_type = reply ? dict_get_type(reply, "allowed") : VAL_END;
    bool accepted = reply &&
