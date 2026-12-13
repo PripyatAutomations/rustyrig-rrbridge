@@ -41,7 +41,7 @@ static inline bool rr_bridge_http_report(const rrp_sdr_host_t *host,
       }
    }
    char notice[360];
-   snprintf(notice,sizeof(notice), "SDR %s bridge=%s HTTP %ld %s: %s",
+   snprintf(notice,sizeof(notice), "SDR %.96s bridge=%.24s HTTP %ld %s: %.168s",
       name && *name ? name : "(unnamed)",bridge && *bridge ? bridge : "(unknown)",
       status,rr_bridge_http_label(status),*clean?clean:"remote server rejected request");
    if (host && host->status) host->status(host->user,notice);
