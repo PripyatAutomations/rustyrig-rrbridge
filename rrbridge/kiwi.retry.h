@@ -11,10 +11,12 @@ static inline int rr_kiwi_http_rejection(const char *reason) {
    if (!reason) return 0;
    const char *p = strstr(reason,prefix);
    if (!p) return 0;
-   int code=0;
-   char extra=0;
-   return sscanf(p+sizeof(prefix)-1,"%3d)%c",&code,&extra)==1 &&
-          code>=100 && code<=599 ? code : 0;
+   p += sizeof(prefix)-1;
+   /* A transport-supplied status must be exactly NNN), not a prefix. */
+   if (strlen(p)!=4 || p[3]!=')') return 0;
+   for(int i=0;i<3;i++) if (p[i]<'0' || p[i]>'9') return 0;
+   int code=(p[0]-'0')*100+(p[1]-'0')*10+(p[2]-'0');
+   return code>=100 && code<=599 ? code : 0;
 }
 static inline bool rr_kiwi_terminal_http_status(int code) {
    /* Explicit denied/blocked/rate-limited: user action, never reconnect
