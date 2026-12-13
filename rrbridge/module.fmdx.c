@@ -3,6 +3,7 @@
 // MP3 fallback, decoded by an optional ffmpeg subprocess into RustyRig PCM.
 // The /text WebSocket carries the server's shared tuning state and commands.
 #include <librrprotocol/bridge.sdr.h>
+#include "http.policy.h"
 #include <librrprotocol/bridge.media.h>
 #include <rrbridge/fmdx.sweep.h>
 #include <librustyaxe/http.client.h>
@@ -49,7 +50,7 @@ typedef struct {
    size_t wf_length;
    uint64_t wf_due, wf_last_update;
    unsigned wf_antenna, wf_sequence;
-   bool waterfall_enabled, waterfall_reported, waterfall_missing;
+   bool waterfall_enabled, waterfall_reported, waterfall_missing, spectrum_denied, http_denied;
    bool started, stopping, online, audio_open, control_open, failed;
    unsigned attempts;
    uint64_t retry, deadline, last_audio, hz, wanted_hz, request, pcm_bytes;
@@ -84,7 +85,7 @@ static void spectrum_close(fmdx_receiver *r) {
    r->wf_length = 0;
 }
 static bool spectrum_start(fmdx_receiver *r) {
-   if (!r->waterfall_enabled || r->wf_job || !r->spectrum_url[0]) return false;
+   if (!r->waterfall_enabled || r->spectrum_denied || r->wf_job || !r->spectrum_url[0]) return false;
    const char *headers[] = {"X-Plugin-Name: SpectrumGraphPlugin"};
    const char *proxy = setting(r, "proxy");
    rr_http_request_t req = {
@@ -101,7 +102,7 @@ static bool spectrum_start(fmdx_receiver *r) {
    return r->wf_job != NULL;
 }
 static void spectrum_poll(fmdx_receiver *r, uint64_t now) {
-   if (!r->waterfall_enabled) {
+   if (!r->waterfall_enabled || r->spectrum_denied) {
       if (r->wf_job) spectrum_close(r);
       return;
    }
@@ -122,6 +123,9 @@ static void spectrum_poll(fmdx_receiver *r, uint64_t now) {
       memcpy(r->wf_body, response.body, r->wf_length);
       r->wf_body[r->wf_length] = 0;
    }
+   if (rr_bridge_http_report(&r->host,"fmdx",r->spectrum_url,status,
+         r->wf_length ? r->wf_body : "spectrum HTTP request rejected",false))
+      r->spectrum_denied=true;
    rr_http_response_clear(&response);
    if (status == 200 && r->wf_length) {
       dict *json = json2dict(r->wf_body);
@@ -392,7 +396,16 @@ static void audio_callback(rr_transport_t *t, enum rr_transport_event event,
       if (!size || size > FMDX_MAX_FRAME || r->decoder_in < 0) return;
       decoder_queue(r, data, size);
    } else if ((event == RR_TRANSPORT_EVENT_CLOSE || event == RR_TRANSPORT_EVENT_ERROR) && !r->stopping) {
-      mark_offline(r, "FM-DX audio WebSocket disconnected");
+      char detail[200]={0};
+      size_t n=data && size<sizeof(detail)?size:sizeof(detail)-1;
+      if(data && n) memcpy(detail,data,n);
+      if(event==RR_TRANSPORT_EVENT_ERROR && rr_bridge_http_report(&r->host,"fmdx",r->audio_url,
+         rr_bridge_http_status(detail),detail,true)) {
+         r->http_denied=true;
+         r->terminal_reported=true;
+         r->attempts=FMDX_RETRY_MAX;
+      }
+      mark_offline(r,detail[0]?detail:"FM-DX audio WebSocket disconnected");
    }
 }
 static void text_callback(rr_transport_t *t, enum rr_transport_event event,
@@ -426,6 +439,17 @@ static void text_callback(rr_transport_t *t, enum rr_transport_event event,
       }
       free(body);
    } else if ((event == RR_TRANSPORT_EVENT_ERROR || event == RR_TRANSPORT_EVENT_CLOSE) && !r->stopping) {
+      if(event==RR_TRANSPORT_EVENT_ERROR) {
+         char detail[200]={0};
+         size_t n=data && size<sizeof(detail)?size:sizeof(detail)-1;
+         if(data && n) memcpy(detail,data,n);
+         if(rr_bridge_http_report(&r->host,"fmdx",r->text_url,
+            rr_bridge_http_status(detail),detail,true)) {
+            r->http_denied=true;
+            r->terminal_reported=true;
+            r->attempts=FMDX_RETRY_MAX;
+         }
+      }
       r->control_open = false;
       report(r, "FM-DX tuning WebSocket disconnected; audio may continue");
    }
@@ -504,7 +528,7 @@ static void fmdx_poll(void *instance) {
    fmdx_receiver *r = instance;
    if (!r || !r->started || r->stopping) return;
    uint64_t now = mono_us();
-   if (!r->audio && r->attempts < FMDX_RETRY_MAX && now >= r->retry) {
+   if (!r->http_denied && !r->audio && r->attempts < FMDX_RETRY_MAX && now >= r->retry) {
       /* Every WebSocket session gets a fresh MP3 decoder. FFmpeg keeps
        * inter-frame state; reusing it after a dropped stream can cause
        * silence or broken frames indefinitely. */
@@ -561,7 +585,7 @@ static void fmdx_poll(void *instance) {
       mark_offline(r, "FM-DX PCM stream stalled; reconnecting");
       r->reconnect_requested = true;
    }
-   if (r->reconnect_requested) {
+   if (r->reconnect_requested && !r->http_denied) {
       /* A decoder failure can occur without a WebSocket close event. */
       close_ws(&r->audio);
       close_ws(&r->control);

@@ -4,6 +4,7 @@
  * Supports bundled IMA ADPCM and optional libopus.so.0 via dlopen.
  * No browser, browser runtime, audio subprocess or TX interface required. */
 #include <librrprotocol/bridge.sdr.h>
+#include "http.policy.h"
 #include <librrprotocol/bridge.media.h>
 #include <librustyaxe/core.h>
 #include <librustyaxe/module.h>
@@ -37,7 +38,7 @@ typedef struct {
    rr_transport_t *ws;
    char url[640];
    char mode[16];
-   bool started, online, stopping, configured, failed, socket_open, reconnect_requested, retry_exhausted;
+   bool started, online, stopping, configured, failed, socket_open, reconnect_requested, retry_exhausted, http_denied;
    unsigned attempts, sample_rate;
    uint64_t retry, deadline, last_audio, hz, wanted_hz, request;
    char transport_error[192];
@@ -274,8 +275,14 @@ static void websocket(rr_transport_t *transport,enum rr_transport_event event,
                "NovaSDR audio WebSocket %.160s (%.100s, attempt %u/%u)",
                r->transport_error[0]?r->transport_error:"transport error",
                r->url,r->attempts,NS_MAX_RETRIES);
+      int code=rr_bridge_http_status(r->transport_error);
+      if (rr_bridge_http_report(&r->host,"novasdr",r->url,code,r->transport_error,true)) {
+         r->http_denied=true;
+         r->attempts=NS_MAX_RETRIES;
+         r->retry_exhausted=true;
+      }
       fail(r,reason);
-      r->reconnect_requested=true;
+      if (!r->http_denied) r->reconnect_requested=true;
    } else if (event==RR_TRANSPORT_EVENT_CLOSE && !r->stopping) {
       if (!r->failed) {
          char reason[280];
@@ -284,7 +291,7 @@ static void websocket(rr_transport_t *transport,enum rr_transport_event event,
                   r->configured?"after ":"before ",r->url,r->attempts,NS_MAX_RETRIES);
          fail(r,reason);
       }
-      r->reconnect_requested=true;
+      if (!r->http_denied) r->reconnect_requested=true;
    }
 }
 static void *create(const rrp_sdr_host_t *host) {

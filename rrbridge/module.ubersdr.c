@@ -3,6 +3,7 @@
  * See madpsy/ka9q_ubersdr clients/ubersdr-audio/pcm_v4_header.go.
  * No transmitted audio, IQ, browser runtime, or external audio player. */
 #include <librrprotocol/bridge.sdr.h>
+#include "http.policy.h"
 #include <librrprotocol/bridge.media.h>
 #include <librustyaxe/core.h>
 #include <librustyaxe/module.h>
@@ -52,7 +53,7 @@ typedef struct {
    uint64_t connection_started, last_report, last_ping;
    unsigned pings_sent, pongs_seen;
    bool started, stopping, online, metadata, failed;
-   bool registration_denied, terminal_reported;
+   bool registration_denied, terminal_reported, http_denied, spectrum_denied;
    bool waterfall_enabled, waterfall_ready;
    unsigned waterfall_zoom, waterfall_attempts, spectrum_bins;
    uint64_t waterfall_center, waterfall_retry, waterfall_sent_at, waterfall_rows;
@@ -158,7 +159,15 @@ static void registration_poll(uber *r) {
       r->registration_length = response.length;
       r->registration_reply[r->registration_length] = 0;
    }
+   bool denied=rr_bridge_http_report(&r->host,"ubersdr",r->registration_url,status_code,
+           r->registration_reply[0] ? r->registration_reply : "registration request rejected",true);
    rr_http_response_clear(&response);
+   if (denied) {
+      r->registration_denied=true;
+      r->http_denied=true;
+      r->terminal_reported=true;
+      return;
+   }
    dict *reply = json2dict(r->registration_reply);
    val_type_t allowed_type = reply ? dict_get_type(reply, "allowed") : VAL_END;
    bool accepted = reply &&
@@ -334,6 +343,17 @@ static void ws_event(rr_transport_t *t,enum rr_transport_event event,
       }
       g_free(json);
    } else if ((event==RR_TRANSPORT_EVENT_CLOSE || event==RR_TRANSPORT_EVENT_ERROR) && !r->stopping) {
+      if(event==RR_TRANSPORT_EVENT_ERROR) {
+         char detail[200]={0};
+         size_t n=data && len<sizeof(detail)?len:sizeof(detail)-1;
+         if(data && n) memcpy(detail,data,n);
+         if(rr_bridge_http_report(&r->host,"ubersdr",r->url,
+            rr_bridge_http_status(detail),detail,true)) {
+            r->http_denied=true;
+            r->attempts=UBER_RETRIES;
+            r->terminal_reported=true;
+         }
+      }
       r->ws_disconnects++;
       char message[200];
       snprintf(message,sizeof(message),
@@ -516,6 +536,16 @@ static void spectrum_event(rr_transport_t *transport,enum rr_transport_event eve
       if (d) dict_free(d);
       g_free(json);
    } else if ((event==RR_TRANSPORT_EVENT_CLOSE || event==RR_TRANSPORT_EVENT_ERROR) && !r->stopping) {
+      if(event==RR_TRANSPORT_EVENT_ERROR) {
+         char detail[200]={0};
+         size_t n=data && len<sizeof(detail)?len:sizeof(detail)-1;
+         if(data && n) memcpy(detail,data,n);
+         if(rr_bridge_http_report(&r->host,"ubersdr",r->spectrum_url,
+            rr_bridge_http_status(detail),detail,false)) {
+            r->spectrum_denied=true;
+            r->waterfall_attempts=UBER_SPEC_RETRIES;
+         }
+      }
       r->waterfall_ready=false;
       r->spectrum_bins=0;
       if (r->waterfall_enabled && r->waterfall_attempts>=UBER_SPEC_RETRIES)
@@ -624,7 +654,7 @@ static void poll_receiver(void *instance) {
    uber *r=instance;
    if (!r || !r->started || r->stopping) return;
    uint64_t now=mono_us();
-   if (!r->registered && !r->registration_denied && !r->registration_job && now>=r->retry) {
+   if (!r->registered && !r->registration_denied && !r->http_denied && !r->registration_job && now>=r->retry) {
       if (!registration_start(r)) { fail(r,"Unable to start UberSDR session registration"); r->registration_denied=true; }
    }
    registration_poll(r);
@@ -658,7 +688,7 @@ static void poll_receiver(void *instance) {
          r->waterfall_retry=now+UINT64_C(3000000)*(UINT64_C(1)<<(r->waterfall_attempts ? r->waterfall_attempts-1 : 0));
       }
    }
-   if (r->waterfall_enabled && !r->spectrum_ws &&
+   if (r->waterfall_enabled && !r->spectrum_denied && !r->spectrum_ws &&
        r->waterfall_attempts<UBER_SPEC_RETRIES && now>=r->waterfall_retry && r->online) {
       r->waterfall_attempts++;
       const char *proxy=setting(r,"proxy");
@@ -679,7 +709,7 @@ static void poll_receiver(void *instance) {
                           "UberSDR audio or connection failed after 5 attempts");
       return;
    }
-   if (!r->ws && r->attempts<UBER_RETRIES && now>=r->retry) {
+   if (!r->ws && !r->http_denied && r->attempts<UBER_RETRIES && now>=r->retry) {
       close_decoder(r);r->metadata=false;r->rate=0;r->channels=0;
       r->attempts++;
       r->failed=false;r->online=false;r->last_audio=0;
