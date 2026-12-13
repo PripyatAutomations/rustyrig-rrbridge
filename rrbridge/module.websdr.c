@@ -268,6 +268,15 @@ static bool websdr_start(void *ctx) {
       r->hz = value;
    }
    bool tls = enabled(secure);
+   /* An optional station root is canonicalized before endpoint suffixes. */
+   char normalized[104] = {0};
+   if (path && *path) {
+      snprintf(normalized, sizeof(normalized), "%s", path);
+      size_t plen = strlen(normalized);
+      while (plen && normalized[plen - 1] == '/')
+         normalized[--plen] = 0;
+   }
+   path = normalized;
    int n = snprintf(r->base, sizeof(r->base), "%s://%s:%lu%s",
                     tls ? "https" : "http", host, number, path ? path : "");
    if (n < 0 || (size_t)n >= sizeof(r->base)) return false;
@@ -287,6 +296,7 @@ static void websdr_poll(void *ctx) {
    if (!r->stream && r->attempts < WSDR_MAX_ATTEMPTS && now >= r->retry_at) {
       r->attempts++;
       rr_websdr_audio_init(&r->decoder);
+      r->ever_audio = false;
       const char *proxy = setting(r, "proxy");
       rr_wss_client_options_proxy_t options = {
          .secure = {.user_agent = "RustyRig/rrbridge-websdr-experimental"},
