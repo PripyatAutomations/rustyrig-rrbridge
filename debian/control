@@ -13,7 +13,7 @@ Recommends: librustyaxe-http-curl
 Suggests: ffmpeg, libopus0, rustyrig-rrbridge-rtlsdr
 Description: RustyRig network SDR transport bridge and receiver modules
  Loadable network-only receiver transports for KiwiSDR, OpenWebRX,
- rtl_tcp, SpyServer, FM-DX, NovaSDR and UberSDR.
+ rtl_tcp, SpyServer, FM-DX, NovaSDR, UberSDR, and opt-in experimental WebSDR.
  Does not require USB RTL-SDR hardware, Liquid-DSP, FFTW or udev rules.
 
 Package: rustyrig-rrbridge-rtlsdr

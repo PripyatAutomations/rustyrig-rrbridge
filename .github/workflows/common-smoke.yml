@@ -21,6 +21,11 @@ jobs:
           persist-credentials: false
       - name: Install small SDR DSP test dependencies
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libliquid-dev libfftw3-dev
+      - name: Classic WebSDR packet parser (pure C, UBSan, no network)
+        run: |
+          cc -std=gnu2x -O1 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
+            -o /tmp/rrbridge-test-websdr rrbridge/tests/websdr_audio.c
+          /tmp/rrbridge-test-websdr
       - name: Receiver graph and waterfall standalone regressions
         run: |
           bash rrsdr/tests/test_graph.sh
