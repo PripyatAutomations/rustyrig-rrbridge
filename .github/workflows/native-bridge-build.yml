@@ -1,15 +1,6 @@
-name: Native receiver bridge integration
+name: Debian receiver bridge integration (PR/manual)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/native-bridge-build.yml'
-      - 'rrbridge/**'
-      - 'rrsdr/**'
-      - 'Makefile'
-      - 'debian/**'
-      - 'packaging/**'
   pull_request:
     paths:
       - 'rrbridge/**'

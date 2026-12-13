@@ -1,0 +1,27 @@
+name: Common receiver bridge smoke (no packages)
+on:
+  push:
+    branches: [main]
+    paths: ['rrbridge/**', 'rrsdr/**', 'Makefile', '.github/workflows/common-smoke.yml']
+  pull_request:
+    paths: ['rrbridge/**', 'rrsdr/**', 'Makefile', '.github/workflows/common-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bridge-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dsp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install small SDR DSP test dependencies
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libliquid-dev libfftw3-dev
+      - name: Receiver graph and waterfall standalone regressions
+        run: |
+          bash rrsdr/tests/test_graph.sh
+          bash rrsdr/tests/test_waterfall.sh
