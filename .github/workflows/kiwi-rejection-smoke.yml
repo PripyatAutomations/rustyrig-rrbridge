@@ -1,0 +1,24 @@
+name: Kiwi proxy refusal policy (no SDR traffic)
+on:
+  pull_request:
+    paths: ['rrbridge/module.kiwi.c', 'rrbridge/kiwi.retry.h', 'rrbridge/tests/kiwi_retry.c', '.github/workflows/kiwi-rejection-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  refusal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Standalone status classification and capped retries
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror rrbridge/tests/kiwi_retry.c -o /tmp/kiwi_retry
+          /tmp/kiwi_retry
+      - name: Project identity is sent on both Kiwi sockets
+        run: |
+          grep -q 'Rustyrig Remote ' rrbridge/module.kiwi.c
+          grep -q 'https://github.com/PripyatAutomations/rustyrig-fw' rrbridge/module.kiwi.c
+          grep -q 'user_agent=k->user_agent' rrbridge/module.kiwi.c

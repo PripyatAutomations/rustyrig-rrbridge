@@ -26,6 +26,7 @@
 #include <arpa/inet.h>
 #endif
 
+#include "kiwi.retry.h"
 #define KIWI_QUEUE_MAX 16384
 #define KIWI_WF_TIMEOUT_US UINT64_C(15000000)
 #define KIWI_WF_MAX_ATTEMPTS 4
@@ -90,7 +91,23 @@ static const char *setting(struct kiwi_instance *k, const char *key) {
 #define RRBRIDGE_VERSION "unknown"
 #endif
 #endif
-#define KIWI_DEFAULT_USER_AGENT "RustyRig Remote rrclient v" RRBRIDGE_VERSION
+/* Send one identifying UA for both Kiwi SND and W/F. */
+#if defined(__x86_64__) || defined(_M_X64)
+#define KIWI_CPU_TYPE "x86_64"
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define KIWI_CPU_TYPE "aarch64"
+#elif defined(__i386__) || defined(_M_IX86)
+#define KIWI_CPU_TYPE "i386"
+#elif defined(__arm__) || defined(_M_ARM)
+#define KIWI_CPU_TYPE "arm"
+#elif defined(__riscv) && (__riscv_xlen == 64)
+#define KIWI_CPU_TYPE "riscv64"
+#elif defined(__powerpc64__)
+#define KIWI_CPU_TYPE "ppc64"
+#else
+#define KIWI_CPU_TYPE "unknown-cpu"
+#endif
+#define KIWI_DEFAULT_USER_AGENT "Rustyrig Remote " RRBRIDGE_VERSION " on " KIWI_CPU_TYPE ". https://github.com/PripyatAutomations/rustyrig-fw"
 /* [bridge:<name>] user-agent overrides [bridge] user-agent, whose config
  * key is bridge.user-agent. Snapshot once per SND connection attempt. */
 static bool kiwi_set_user_agent(struct kiwi_instance *k) {
@@ -157,8 +174,9 @@ static void fail(struct kiwi_instance *k, const char *reason) {
    /* A full receiver, forbidden API, or bad credentials is not cured by
     * spinning through socket reconnects. Keep the bridge process alive only
     * long enough for its parent to consume the terminal IPC status. */
-   if (!k->ever_online && (strstr(reason, "too_busy") || strstr(reason, "disabled external API") || strstr(reason, "authentication rejected") ||
-                           strstr(reason, "Invalid Kiwi password") || strstr(reason, "password-entry timeout"))) {
+   if (rr_kiwi_terminal_http_status(rr_kiwi_http_rejection(reason)) ||
+       (!k->ever_online && (strstr(reason, "too_busy") || strstr(reason, "disabled external API") || strstr(reason, "authentication rejected") ||
+                           strstr(reason, "Invalid Kiwi password") || strstr(reason, "password-entry timeout")))) {
       k->terminal_rejection = true;
       k->retry = UINT64_MAX;
       if (k->host.metadata) {
@@ -758,6 +776,16 @@ static void waterfall_ws(rr_transport_t *t, enum rr_transport_event event, rr_tr
             }
          }
       }
+   } else if (event == RR_TRANSPORT_EVENT_ERROR && t == k->waterfall) {
+      const char *reason = data ? (const char *)data : "unknown";
+      int status = rr_kiwi_http_rejection(reason);
+      if (rr_kiwi_terminal_http_status(status)) {
+         k->waterfall_gave_up = true;
+         char detail[160];
+         snprintf(detail,sizeof(detail),"Kiwi waterfall denied (HTTP %d); stopping W/F retries; audio unaffected",status);
+         note(k,detail);
+         if (k->host.metadata) k->host.metadata(k->host.user,"connection.waterfall.failure",detail);
+      }
    } else if (event == RR_TRANSPORT_EVENT_CLOSE && t == k->waterfall) {
       if (k->waterfall_enabled) {
          note(k, k->waterfall_ready ? "Kiwi W/F socket closed; will retry independently of audio" : "Kiwi W/F socket closed before receiving spectrum data");
@@ -765,7 +793,7 @@ static void waterfall_ws(rr_transport_t *t, enum rr_transport_event event, rr_tr
       k->waterfall_ready = false;
       k->waterfall_first_frame_logged = false;
       k->waterfall_setup_logged = false;
-      waterfall_failed(k);
+      if (!k->waterfall_gave_up) waterfall_failed(k);
    }
 }
 
@@ -829,8 +857,8 @@ static void websocket(rr_transport_t *t, enum rr_transport_event event, rr_trans
          /* Never terminate an established receiver merely because the
           * upstream socket disappears. Retry with capped exponential
           * backoff until the user explicitly disconnects. */
-         unsigned delay = 1u << (k->failures < 6 ? k->failures : 6);
-         if (k->failures < 6) {
+         unsigned delay = rr_kiwi_retry_seconds(k->failures);
+         if (k->failures < 7) {
             k->failures++;
          }
          char text[96];
