@@ -527,8 +527,12 @@ int main(int argc, char **argv) {
 #endif
    now = time(NULL);
    logger_init("-", false);
-
    if (!probe) {
+      /* The parent supervises stdout/stderr AND receives the structured IPC
+       * logger callback. Printing the same Log() record to stdout duplicates
+       * every entry in the client. Suppress only the normal logger console
+       * destination; retain the callback and explicit emergency stderr. */
+      logger_set_tui_mode(true);
       log_add_callback(bridge_log_cb, LOG_CALLBACK_FILTERED);
    }
 
