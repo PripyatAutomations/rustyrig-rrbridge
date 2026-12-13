@@ -21,7 +21,7 @@ typedef struct {
    uint16_t scale;
    uint8_t mode, gain;
    unsigned sample_rate;
-   bool gain_valid;
+   bool gain_valid, scale_valid;
    unsigned long compressed, alaw, malformed, unsupported;
    int smeter;
 } rr_websdr_audio_t;
@@ -118,10 +118,13 @@ static inline bool rr_websdr_compressed(rr_websdr_audio_t *d,
       size_t used = consumed + gain - scale_shift;
       if (used > size * 8u - bit) return false;
       bit += used;
-      int64_t correlation = 0;
+      /* The on-wire predictor is a wrapping 32-bit accumulator. Sum in
+       * unsigned arithmetic so malicious frames cannot overflow int64_t. */
+      uint32_t correlation_bits = 0;
       for (unsigned i = 0; i < 20; ++i)
-         correlation += (int64_t)predictors[i] * delays[i];
-      correlation = rr_websdr_shr(rr_websdr_i32(correlation), 12);
+         correlation_bits += (uint32_t)((uint64_t)(uint32_t)predictors[i] *
+                                        (uint32_t)delays[i]);
+      int64_t correlation = rr_websdr_shr(rr_websdr_i32(correlation_bits), 12);
       int64_t scaled = residual * d->scale + d->scale / 2;
       int64_t feedback_sample = rr_websdr_shr(scaled, 4);
       for (int i = 19; i >= 0; --i) {
@@ -160,6 +163,7 @@ static inline rr_websdr_audio_result_t rr_websdr_audio_packet(
    if (type == 0x82u) {
       if (size < 3) goto invalid;
       d->scale = (uint16_t)((unsigned)src[1] * 256u + src[2]);
+      d->scale_valid = true;
       return RR_WEBSDR_AUDIO_CONTROL;
    }
    if (type == 0x83u) {
@@ -184,6 +188,10 @@ static inline rr_websdr_audio_result_t rr_websdr_audio_packet(
    }
    if (type >= 0x90u && type <= 0xdfu) {
       unsigned gain = 14u - (type >> 4);
+      if (!d->scale_valid) {
+         d->unsupported++;
+         return RR_WEBSDR_AUDIO_UNSUPPORTED;
+      }
       if (!rr_websdr_compressed(d, src, size, 4u, gain, output)) goto invalid;
       d->gain = (uint8_t)gain;
       d->gain_valid = true;
@@ -195,7 +203,7 @@ static inline rr_websdr_audio_result_t rr_websdr_audio_packet(
       d->smeter = ((type & 15u) << 8) | src[1];
       /* Combined S-meter frames depend on a prior predictor/gain setup.
        * Never invent gain for a first packet; that creates loud garbage. */
-      if (!d->gain_valid) {
+      if (!d->gain_valid || !d->scale_valid) {
          d->unsupported++;
          return RR_WEBSDR_AUDIO_UNSUPPORTED;
       }
