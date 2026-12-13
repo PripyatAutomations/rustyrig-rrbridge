@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+#include "../kiwi.retry.h"
 extern bool rr_module_init(void);
 extern void rr_module_shutdown(void);
 static char last_status[192];
@@ -46,6 +47,24 @@ static const char *bridge_setting(void *user, const char *key) {
    }
    return NULL;
 }
+static void test_kiwi_retry_policy(void) {
+   assert(rr_kiwi_http_rejection("WebSocket HTTP handshake rejected (403)") == 403);
+   assert(rr_kiwi_http_rejection("Kiwi WebSocket: WebSocket HTTP handshake rejected (429)") == 429);
+   assert(rr_kiwi_http_rejection("WebSocket HTTP handshake rejected (503)") == 503);
+   assert(rr_kiwi_http_rejection("WebSocket TCP connect failed") == 0);
+   assert(rr_kiwi_http_rejection("WebSocket HTTP handshake rejected (403)junk") == 0);
+   assert(rr_kiwi_http_rejection("WebSocket HTTP handshake rejected (0)") == 0);
+   for (int status=100;status<=599;status++) {
+      bool denied=status==401 || status==403 || status==407 ||
+                  status==423 || status==429 || status==451;
+      assert(rr_kiwi_terminal_http_status(status) == denied);
+   }
+   assert(rr_kiwi_retry_seconds(0)==1);
+   assert(rr_kiwi_retry_seconds(1)==2);
+   assert(rr_kiwi_retry_seconds(6)==64);
+   assert(rr_kiwi_retry_seconds(7)==300);
+   assert(rr_kiwi_retry_seconds(100)==300);
+}
 static void test_kiwi_user_agent(const rrp_sdr_driver_t *driver) {
    rrp_sdr_host_t host = {.setting = bridge_setting};
    test_user_agent = NULL;
@@ -80,6 +99,7 @@ int main(void) {
    assert(rr_module_init());
    const rrp_sdr_driver_t *driver = rrp_sdr_find("kiwi");
    assert(driver);
+   test_kiwi_retry_policy();
    test_kiwi_user_agent(driver);
    rrp_sdr_host_t host = {.status = status, .metadata = metadata, .user = &calls};
    void *rx = driver->create(&host);
