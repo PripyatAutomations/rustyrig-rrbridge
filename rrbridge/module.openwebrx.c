@@ -4,6 +4,7 @@
 // An OpenWebRX profile has a shared center frequency; this driver tunes only
 // inside the current profile instead of retuning the operator's SDR.
 #include <librrprotocol/bridge.sdr.h>
+#include "http.policy.h"
 #include <rrbridge/spectrum.row.h>
 #include <librustyaxe/core.h>
 #include <librustyaxe/json.h>
@@ -41,7 +42,7 @@ struct owrx_receiver {
    rr_transport_t *ws;
    char url[640], mode[16], wanted_mode[16], profile[160];
    bool started, handshake, configured, dsp_started, online, stopped, failed;
-   bool compressed_audio, compressed_fft, fft_enabled, terminal_reported;
+   bool compressed_audio, compressed_fft, fft_enabled, terminal_reported, http_denied;
    uint64_t center, span, hz, wanted_hz, request, deadline, retry;
    uint64_t traffic_rx, traffic_tx, last_rx, last_tx, reported;
    uint32_t rows;
@@ -497,8 +498,18 @@ static void websocket(rr_transport_t *t, enum rr_transport_event event, rr_trans
          fail(r, "Malformed OpenWebRX receiver frame");
       }
    } else if (event == RR_TRANSPORT_EVENT_ERROR && !r->stopped) {
-      fail(r, "OpenWebRX WebSocket transport error");
-   } else if (event == RR_TRANSPORT_EVENT_CLOSE && !r->stopped) {
+      char detail[200];
+      size_t n=data && size<sizeof(detail)?size:sizeof(detail)-1;
+      if (data && n) memcpy(detail,data,n);
+      detail[n]=0;
+      int code=rr_bridge_http_status(detail);
+      if (rr_bridge_http_report(&r->host,"openwebrx",r->url,code,detail,true)) {
+         r->http_denied=true;
+         r->attempts=OWRX_RETRY_MAX;
+         r->terminal_reported=true;
+         fail(r,detail);
+      } else fail(r,detail[0]?detail:"OpenWebRX WebSocket transport error");
+   } else if (event == RR_TRANSPORT_EVENT_CLOSE && !r->stopped && !r->http_denied) {
       fail(r, "OpenWebRX WebSocket closed");
    }
    (void)t;
