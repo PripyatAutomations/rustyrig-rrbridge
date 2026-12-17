@@ -617,8 +617,17 @@ static void spectrum_event(rr_transport_t *transport,enum rr_transport_event eve
       }
       r->waterfall_ready=false;
       r->spectrum_bins=0;
-      if (r->waterfall_enabled && r->waterfall_attempts>=UBER_SPEC_RETRIES)
-         status(r,"UberSDR RF waterfall unavailable; RX audio continues normally");
+      if (r->waterfall_enabled) {
+         char message[256];
+         snprintf(message,sizeof(message),
+            "UberSDR RF waterfall WebSocket %s (attempt %u/%u)%s; RX audio unaffected",
+            event==RR_TRANSPORT_EVENT_ERROR ? "transport error" : "disconnected",
+            r->waterfall_attempts,UBER_SPEC_RETRIES,
+            r->spectrum_denied ? "; retry denied" : "");
+         status(r,message);
+         if (r->waterfall_attempts>=UBER_SPEC_RETRIES)
+            status(r,"UberSDR RF waterfall unavailable; RX audio continues normally");
+      }
    }
 }
 static bool set_waterfall(void *instance,bool enabled,unsigned zoom,uint64_t center_hz) {
@@ -766,8 +775,14 @@ static void poll_receiver(void *instance) {
       r->spectrum_ws=proxy && *proxy ?
          rr_transport_wss_connect_proxy(r->spectrum_url,&opts,spectrum_event,r) :
          rr_transport_wss_connect(r->spectrum_url,(const rr_wss_client_options_t *)&opts,spectrum_event,r);
-      if (!r->spectrum_ws)
+      if (!r->spectrum_ws) {
+         char message[192];
+         snprintf(message,sizeof(message),
+            "UberSDR RF waterfall WebSocket connect failed (attempt %u/%u); RX audio unaffected",
+            r->waterfall_attempts,UBER_SPEC_RETRIES);
+         status(r,message);
          r->waterfall_retry=now+UINT64_C(3000000)*(UINT64_C(1)<<(r->waterfall_attempts-1));
+      }
    }
    /* After five failed WebSocket/audio sessions, return this receiver to
     * the directory as UNREACHABLE rather than occupying a yellow slot. */
