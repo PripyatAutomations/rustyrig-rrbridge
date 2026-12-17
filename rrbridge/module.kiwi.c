@@ -591,7 +591,8 @@ static bool kiwi_receive(void *instance, const void *frame, size_t length) {
          k->ever_online = true;
          k->online_since = mono_us();
          char text[96];
-         snprintf(text, sizeof(text), "Kiwi receiver online (%u Hz mono PCM)", k->rate);
+         snprintf(text, sizeof(text), "Kiwi receiver online (%u Hz %s)", k->rate,
+                  !strcasecmp(k->mode, "IQ") ? "complex IQ" : "mono PCM");
          note(k, text);
       }
       k->online = k->confirmed = true;
