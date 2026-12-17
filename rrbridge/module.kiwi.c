@@ -29,6 +29,7 @@
 #endif
 
 #include "kiwi.retry.h"
+#include "kiwi.iq.h"
 #define KIWI_QUEUE_MAX 16384
 #define KIWI_WF_TIMEOUT_US UINT64_C(15000000)
 #define KIWI_WF_MAX_ATTEMPTS 4
@@ -622,17 +623,8 @@ static bool kiwi_receive(void *instance, const void *frame, size_t length) {
       for (size_t off = 0; off < count;) {
          uint8_t iq[4 * RRP_BRIDGE_IQ_SAMPLES];
          size_t take = MIN(count - off, (size_t)RRP_BRIDGE_IQ_SAMPLES);
-         for (size_t i = 0; i < take; ++i) {
-            const uint8_t *src = data + header + (off + i) * 4;
-            if (data[3] & 0x80) {
-               memcpy(iq + i * 4, src, 4);
-            } else {
-               iq[i * 4 + 0] = src[1];
-               iq[i * 4 + 1] = src[0];
-               iq[i * 4 + 2] = src[3];
-               iq[i * 4 + 3] = src[2];
-            }
-         }
+         if (!rr_kiwi_iq_convert(data, length, off, take, iq))
+            return false;
          if (k->host.iq)
             k->host.iq(k->host.user, iq, take, k->rate, k->hz, RRP_BRIDGE_IQ_CS16);
          off += take;
