@@ -25,7 +25,34 @@ static void sample(void *unused, const int16_t *pcm, size_t frames, unsigned rat
    memcpy(received + received_n, pcm, count * sizeof(*pcm));
    received_n += count;
 }
+static unsigned rds_updates;
+static char last_rds_key[32],last_rds_value[512];
+static void rds_metadata(void *user,const char *key,const char *value) {
+   (void)user;
+   if(!g_str_has_prefix(key,"rds.")) return;
+   rds_updates++;
+   g_strlcpy(last_rds_key,key,sizeof(last_rds_key));
+   g_strlcpy(last_rds_value,value,sizeof(last_rds_value));
+}
+static void test_rds_metadata(void) {
+   fmdx_receiver state={0};
+   state.host.metadata=rds_metadata;
+   const char *first="{\"freq\":\"99.500\",\"pi\":\"ABCD\",\"ps\":\"TESTFM\",\"rt0\":\"Live news\"}";
+   text_callback(NULL,RR_TRANSPORT_EVENT_MESSAGE,NULL,
+                 (const uint8_t *)first,strlen(first),&state);
+   assert(state.hz==99500000 && rds_updates==3);
+   unsigned count=rds_updates;
+   text_callback(NULL,RR_TRANSPORT_EVENT_MESSAGE,NULL,
+                 (const uint8_t *)first,strlen(first),&state);
+   assert(rds_updates==count); /* Polling identical state must be silent. */
+   const char *new_ps="{\"ps\":\"NEXT FM\"}";
+   text_callback(NULL,RR_TRANSPORT_EVENT_MESSAGE,NULL,
+                 (const uint8_t *)new_ps,strlen(new_ps),&state);
+   assert(rds_updates==count+1 && !strcmp(last_rds_key,"rds.ps") &&
+          !strcmp(last_rds_value,"NEXT FM"));
+}
 int main(void) {
+   test_rds_metadata();
    int p[2];
    assert(pipe(p) == 0);
    assert(fcntl(p[1], F_SETFL, O_NONBLOCK) == 0);
