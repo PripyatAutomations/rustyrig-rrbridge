@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* UberSDR receive-only WebSocket bridge. Protocol v4 Opus frames.
- * See madpsy/ka9q_ubersdr clients/ubersdr-audio/pcm_v4_header.go.
- * No transmitted audio, IQ, browser runtime, or external audio player. */
+/* UberSDR receive-only protocol v4: Opus demodulation and lossless PCM4 IQ.
+ * See madpsy/ka9q_ubersdr clients/iq-recorder/pcm_v4_stream.go.
+ * No transmitted audio, browser runtime, or external audio player. */
 #include <librrprotocol/bridge.sdr.h>
 #include "http.policy.h"
 #include <librrprotocol/bridge.media.h>
+#include <librrprotocol/bridge.iq.h>
+#include "ubersdr.pcm4.h"
 #include <librustyaxe/core.h>
 #include <librustyaxe/module.h>
 #include <librustyaxe/transport.wss.h>
@@ -49,7 +51,8 @@ typedef struct {
    char url[1024], spectrum_url[1024], mode[16], wanted_mode[16];
    uint64_t frequency, wanted, request, deadline, retry, last_audio, last_ts;
    unsigned attempts, rate, channels;
-   uint64_t audio_packets, decoded_samples, binary_packets, ws_disconnects;
+   uint64_t audio_packets, decoded_samples, iq_packets, iq_frames, binary_packets, ws_disconnects;
+   uber_pcm4_t iq_decoder;
    uint64_t connection_started, last_report, last_ping;
    unsigned pings_sent, pongs_seen;
    bool started, stopping, online, metadata, failed;
@@ -90,10 +93,30 @@ static bool valid_mode(const char *mode) {
       !strcasecmp(mode,"AM") || !strcasecmp(mode,"SAM") ||
       !strcasecmp(mode,"FM") || !strcasecmp(mode,"NFM") ||
       !strcasecmp(mode,"CW") || !strcasecmp(mode,"CWN") ||
-      !strcasecmp(mode,"CWU") || !strcasecmp(mode,"CWL"));
+      !strcasecmp(mode,"CWU") || !strcasecmp(mode,"CWL") ||
+      !strcasecmp(mode,"IQ") || !strcasecmp(mode,"IQ48") ||
+      !strcasecmp(mode,"IQ96") || !strcasecmp(mode,"IQ192") || !strcasecmp(mode,"IQ384"));
 }
 /* Use the same per-mode passband for initial connect and live retunes. */
+static bool uber_iq_mode(const char *mode) {
+   return mode && (!strcasecmp(mode,"IQ") || !strcasecmp(mode,"IQ48") ||
+      !strcasecmp(mode,"IQ96") || !strcasecmp(mode,"IQ192") ||
+      !strcasecmp(mode,"IQ384"));
+}
+static unsigned uber_iq_rate(const char *mode) {
+   if (!strcasecmp(mode,"IQ384")) return 384000;
+   if (!strcasecmp(mode,"IQ192")) return 192000;
+   if (!strcasecmp(mode,"IQ96")) return 96000;
+   if (!strcasecmp(mode,"IQ48")) return 48000;
+   return 12000;
+}
 static void uber_passband(const char *mode,int *lo,int *hi) {
+   if (uber_iq_mode(mode)) {
+      int half = (int)uber_iq_rate(mode)/2;
+      *lo = -half;
+      *hi = half;
+      return;
+   }
    const bool lsb=!strcasecmp(mode,"LSB");
    const bool wide=!strcasecmp(mode,"AM") || !strcasecmp(mode,"SAM") ||
                    !strcasecmp(mode,"FM") || !strcasecmp(mode,"NFM");
@@ -296,6 +319,37 @@ static bool opus_frame(uber *r,const uint8_t *data,size_t len) {
    }
    return true;
 }
+/* PCM4 carries native complex sample clocks. Feed the bounded bridge IQ
+ * socket directly; 16 kHz is reserved for the independent AF demodulator. */
+static bool uber_iq_frame(uber *r,const uint8_t *data,size_t len) {
+   int16_t samples[UBER_PCM4_MAX_SAMPLES];
+   size_t count = 0;
+   if (!uber_pcm4_decode(&r->iq_decoder,data,len,samples,G_N_ELEMENTS(samples),&count))
+      return false;
+   if (!uber_iq_mode(r->mode)) {
+      /* The remote may send a final IQ packet across a mode transition.
+       * Decode it for predictor continuity without routing as audio. */
+      return true;
+   }
+   for (size_t off = 0; off < count;) {
+      size_t take = MIN(count - off, (size_t)RRP_BRIDGE_IQ_SAMPLES);
+      if (r->host.iq)
+         r->host.iq(r->host.user,samples + 2*off,take,
+                    r->iq_decoder.rate,r->frequency,RRP_BRIDGE_IQ_CS16);
+      off += take;
+   }
+   r->rate=r->iq_decoder.rate;
+   r->channels=2;
+   r->iq_packets++;
+   r->iq_frames+=count;
+   r->last_audio=mono_us();
+   if (!r->online) {
+      r->online=true;r->failed=false;
+      if (r->host.state) r->host.state(r->host.user,true,r->frequency,r->mode);
+      status(r,"UberSDR online (native lossless complex IQ)");
+   }
+   return true;
+}
 /* Isolate state updates from JSON/WebSocket transport: CAT confirmation
  * and rejection remain independently testable with no network runtime. */
 static bool uber_observe_status(uber *r,uint64_t hz,const char *mode) {
@@ -333,9 +387,10 @@ static void ws_event(rr_transport_t *t,enum rr_transport_event event,
    if (event==RR_TRANSPORT_EVENT_BINARY_MESSAGE && data) {
       r->binary_packets++;
       if (len>=4 && !memcmp(data,"PCM4",4)) {
-         fail(r,"UberSDR switched to lossless IQ/PCM; use USB/LSB/AM/FM/CW Opus mode");
+         if (!uber_iq_frame(r,data,len))
+            fail(r,"UberSDR lossless IQ frame invalid or unsupported");
       } else if (!opus_frame(r,data,len)) {
-         fail(r,"UberSDR audio frame invalid or unsupported");
+         fail(r,"UberSDR Opus audio frame invalid or unsupported");
       }
    } else if (event==RR_TRANSPORT_EVENT_MESSAGE && data && len && len<=16384) {
       char *json=g_strndup((const char *)data,len);
@@ -616,7 +671,8 @@ static bool capabilities(void *instance,rrp_sdr_capabilities_t *out) {
    if (!instance || !out) return false;
    *out=(rrp_sdr_capabilities_t){.rx=true,.rx_audio=true,.rx_waterfall=true,
       .waterfall_zoom=true,.waterfall_zoom_min=0,.waterfall_zoom_max=12,
-      .rx_min_hz=10000,.rx_max_hz=60000000,.rx_modes="USB LSB AM SAM FM NFM CW CWN CWU CWL"};
+      .rx_iq=true,.rx_min_hz=10000,.rx_max_hz=60000000,
+      .rx_modes="USB LSB AM SAM FM NFM CW CWN CWU CWL IQ IQ48 IQ96 IQ192 IQ384"};
    return true;
 }
 static bool start(void *instance) {
@@ -725,10 +781,11 @@ static void poll_receiver(void *instance) {
    }
    if (!r->ws && !r->http_denied && r->attempts<UBER_RETRIES && now>=r->retry) {
       close_decoder(r);r->metadata=false;r->rate=0;r->channels=0;
+      memset(&r->iq_decoder,0,sizeof(r->iq_decoder));
       r->attempts++;
       r->failed=false;r->online=false;r->last_audio=0;
       char message[160];
-      snprintf(message,sizeof(message),"UberSDR opening Opus WebSocket (attempt %u, max backoff %us)",
+      snprintf(message,sizeof(message),"UberSDR opening RX WebSocket (attempt %u, max backoff %us)",
           r->attempts, 3u << (UBER_RETRIES-1));
       status(r,message);
       r->connection_started=now; r->last_report=0; r->last_ping=0;
@@ -765,7 +822,7 @@ static void poll_receiver(void *instance) {
    if (r->ws && !r->online && now>r->deadline) {
       char message[224];
       snprintf(message,sizeof(message),
-          "UberSDR no decodable audio within 15s: websocket=%d binary=%llu opus=%llu attempt=%u/%u",
+          "UberSDR no decodable RX audio/IQ within 15s: websocket=%d binary=%llu opus=%llu attempt=%u/%u",
           (int)rr_transport_state(r->ws),(unsigned long long)r->binary_packets,
           (unsigned long long)r->audio_packets,r->attempts,UBER_RETRIES);
       fail(r,message);
@@ -779,7 +836,7 @@ static void poll_receiver(void *instance) {
    if (uber_audio_stalled(r,now)) {
       char message[248];
       snprintf(message,sizeof(message),
-          "UberSDR audio stalled: silent=%llums Opus=%llu samples=%llu binary=%llu ping/pong=%u/%u socket=%d; reconnecting",
+          "UberSDR RX stalled: silent=%llums Opus=%llu samples=%llu binary=%llu ping/pong=%u/%u socket=%d; reconnecting",
           (unsigned long long)((now-r->last_audio)/1000),
           (unsigned long long)r->audio_packets,
           (unsigned long long)r->decoded_samples,
