@@ -421,6 +421,24 @@ static void text_callback(rr_transport_t *t, enum rr_transport_event event,
       memcpy(body, data, size); body[size] = 0;
       dict *json = json2dict(body);
       if (json) {
+         /* FM-DX already decodes RDS in its receiver. Forward only the
+          * published fields, rather than trying to re-decode 57kHz RDS
+          * from the 48kHz speaker audio (which cannot contain it). */
+         static const struct { const char *field, *key; } rds_fields[] = {
+            {"pi","rds.pi"}, {"ps","rds.ps"}, {"lps","rds.lps"},
+            {"rt0","rds.rt0"}, {"rt1","rds.rt1"}, {"pty","rds.pty"},
+            {"tp","rds.tp"}, {"ta","rds.ta"}, {"ecc","rds.ecc"},
+            {"st","rds.stereo"}, {"rds","rds.lock"}
+         };
+         if (r->host.metadata) {
+            for (size_t i=0;i<G_N_ELEMENTS(rds_fields);i++) {
+               const char *value=dict_get(json,rds_fields[i].field,"");
+               /* Forward only changes, never the entire 75ms state payload.
+                * The host/UI may choose to render these in a floating panel. */
+               if (*value)
+                  r->host.metadata(r->host.user,rds_fields[i].key,value);
+            }
+         }
          const char *freq = dict_get(json, "freq", "");
          if (*freq) {
             char *end = NULL;
