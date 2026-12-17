@@ -13,8 +13,9 @@
 
 static inline bool rr_kiwi_iq_convert(const uint8_t *packet, size_t length,
                                       size_t offset, size_t pairs, uint8_t *out) {
-   if (!packet || !out || !(packet[3] & 0x08) || (packet[3] & 0x10) ||
-       length < RR_KIWI_IQ_HEADER + 4u || (length - RR_KIWI_IQ_HEADER) % 4u ||
+   if (!packet || !out || length < RR_KIWI_IQ_HEADER + 4u ||
+       !(packet[3] & 0x08) || (packet[3] & 0x10) ||
+       (length - RR_KIWI_IQ_HEADER) % 4u ||
        offset > (length - RR_KIWI_IQ_HEADER) / 4u ||
        pairs > (length - RR_KIWI_IQ_HEADER) / 4u - offset)
       return false;
