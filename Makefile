@@ -56,7 +56,7 @@ ifeq ($(USE_RTLSDR),true)
 	install -Dm644 packaging/rtl-sdr-blacklist.conf "$(DESTDIR)$(PREFIX)/lib/modprobe.d/rustyrig-rtl-sdr.conf"
 endif
 
-test: check-rrbridge-native test-rrbridge-websdr test-rrbridge-iq-audio test-rrbridge-fmdx test-rrbridge-fmdx-mp3 test-rrbridge-kiwi-iq test-rrbridge-ubersdr-audio test-rrbridge-startup
+test: check-rrbridge-native test-rrbridge-websdr test-rrbridge-iq-audio test-rrbridge-fmdx test-rrbridge-fmdx-mp3 test-rrbridge-kiwi-iq test-rrbridge-ubersdr-audio test-rrbridge-ubersdr-pcm4 test-rrbridge-startup
 
 clean:
 	rm -rf $(BUILD_DIR) bin
