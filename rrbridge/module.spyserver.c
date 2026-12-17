@@ -86,7 +86,7 @@ static bool parse_uint(const char *text, uint32_t min, uint32_t max, uint32_t *v
 }
 static bool spy_mode(const char *m) {
    return m &&
-          (!strcasecmp(m, "AM") || !strcasecmp(m, "NFM") || !strcasecmp(m, "FM") || !strcasecmp(m, "USB") || !strcasecmp(m, "LSB") || !strcasecmp(m, "CW"));
+          (!strcasecmp(m, "AM") || !strcasecmp(m, "NFM") || !strcasecmp(m, "FM") || !strcasecmp(m, "USB") || !strcasecmp(m, "LSB") || !strcasecmp(m, "CW") || !strcasecmp(m, "IQ"));
 }
 static void state(spy_receiver *r, bool online) {
    if (r->host.state) {
@@ -423,7 +423,7 @@ static bool spy_caps(void *instance, rrp_sdr_capabilities_t *out) {
    out->waterfall_zoom_max = 0;
    out->rx_min_hz = r->min_hz;
    out->rx_max_hz = r->max_hz;
-   out->rx_modes = "AM NFM FM USB LSB CW";
+   out->rx_modes = "AM NFM FM USB LSB CW IQ";
    return true;
 }
 static bool spy_start(void *instance) {
