@@ -5,6 +5,7 @@
 #include "build_config.h"
 #include "http.policy.h"
 #include <librrprotocol/bridge.sdr.h>
+#include <librrprotocol/bridge.iq.h>
 #include <rrbridge/spectrum.row.h>
 #include <librustyaxe/core.h>
 #include <librustyaxe/json.h>
@@ -257,6 +258,7 @@ static bool kiwi_capabilities(void *instance, rrp_sdr_capabilities_t *out) {
    }
    *out = (rrp_sdr_capabilities_t){.rx = true,
                                    .rx_audio = true,
+                                   .rx_iq = true,
                                    .rx_waterfall = true,
                                    .waterfall_zoom = true,
                                    .waterfall_zoom_min = 0,
@@ -548,7 +550,7 @@ static bool kiwi_receive(void *instance, const void *frame, size_t length) {
       return true; // Ignore non-audio telemetry.
    }
 
-   if (length < 12 || !k->configured || !k->rate || (data[3] & 0x08)) {
+   if (length < 12 || !k->configured || !k->rate) {
       return false;
    }
 
@@ -558,7 +560,10 @@ static bool kiwi_receive(void *instance, const void *frame, size_t length) {
       return !k->online;
    }
 
-   if ((length - 10) & 1) {
+   const bool stereo = (data[3] & 0x08) != 0;
+   const size_t header = stereo ? 20 : 10; /* Stereo has 10-byte GPS timestamp. */
+   if (length < header + (stereo ? 4u : 2u) ||
+       ((length - header) % (stereo ? 4u : 2u)) != 0) {
       return false;
    }
    uint32_t seq = (uint32_t)data[4] | ((uint32_t)data[5] << 8) | ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24);
@@ -604,6 +609,38 @@ static bool kiwi_receive(void *instance, const void *frame, size_t length) {
    // feeding the existing stream while Kiwi applies a frequency/mode change.
    if (!k->online) {
       return true;
+   }
+   if (stereo) {
+      /* In Kiwi IQ mode, SND stereo is signed 16-bit I,Q pairs. Its
+       * 10-byte GPS block follows the ordinary 10-byte sound header.
+       * Convert to our little-endian CS16 IPC rather than decoding Q
+       * as another PCM speaker channel (or dropping the connection). */
+      if (strcasecmp(k->mode, "IQ")) {
+         return true; /* Do not mislabel DRM/stereo audio as raw IQ. */
+      }
+      const size_t count = (length - header) / 4;
+      for (size_t off = 0; off < count;) {
+         uint8_t iq[4 * RRP_BRIDGE_IQ_SAMPLES];
+         size_t take = MIN(count - off, (size_t)RRP_BRIDGE_IQ_SAMPLES);
+         for (size_t i = 0; i < take; ++i) {
+            const uint8_t *src = data + header + (off + i) * 4;
+            if (data[3] & 0x80) {
+               memcpy(iq + i * 4, src, 4);
+            } else {
+               iq[i * 4 + 0] = src[1];
+               iq[i * 4 + 1] = src[0];
+               iq[i * 4 + 2] = src[3];
+               iq[i * 4 + 3] = src[2];
+            }
+         }
+         if (k->host.iq)
+            k->host.iq(k->host.user, iq, take, k->rate, k->hz, RRP_BRIDGE_IQ_CS16);
+         off += take;
+      }
+      return true;
+   }
+   if (!strcasecmp(k->mode, "IQ")) {
+      return true; /* Do not decode startup mono audio as complex samples. */
    }
    size_t count = (length - 10) / 2;
 
