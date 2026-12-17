@@ -100,6 +100,19 @@ test-rrbridge-kiwi:
 	$(Q)${CC} ${MEDIA_CFLAGS} -Wno-unknown-warning-option -Wall -Wextra $(RR_WARNING_FLAGS) -I. -DRRBRIDGE_VERSION=\"$(VERSION)\" -o ${BUILD_DIR}/rrbridge/test.kiwi rrbridge/module.kiwi.c rrbridge/tests/kiwi.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS}
 	@${BUILD_DIR}/rrbridge/test.kiwi
 
+# Bounded Kiwi I/Q framing is a pure-C test with no SDR or GTK.
+.PHONY: test-rrbridge-kiwi-iq
+test-rrbridge-kiwi-iq:
+	@mkdir -p ${BUILD_DIR}/rrbridge
+	$(Q)${CC} ${CFLAGS} -I. -o ${BUILD_DIR}/rrbridge/test.kiwi_iq rrbridge/tests/kiwi_iq.c
+	@${BUILD_DIR}/rrbridge/test.kiwi_iq
+
+.PHONY: test-rrbridge-ubersdr-audio
+test-rrbridge-ubersdr-audio:
+	@mkdir -p ${BUILD_DIR}/rrbridge
+	$(Q)${CC} ${MEDIA_CFLAGS} -Wno-unknown-warning-option -Wall -Wextra $(RR_WARNING_FLAGS) -I. -o ${BUILD_DIR}/rrbridge/test.ubersdr rrbridge/tests/ubersdr_audio.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS} ${BRIDGE_DLOPEN_LIB}
+	@${BUILD_DIR}/rrbridge/test.ubersdr
+
 .PHONY: test-rrbridge-openwebrx
 test-rrbridge-openwebrx:
 	@mkdir -p ${BUILD_DIR}/rrbridge
