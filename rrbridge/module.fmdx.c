@@ -66,6 +66,7 @@ typedef struct {
    int16_t pcm_queue[FMDX_PCM_CAPACITY];
    size_t pcm_head, pcm_used;
    uint64_t pcm_due, pcm_report_at, pcm_emitted, pcm_dropped, pcm_underruns;
+   char rds_last[11][512]; /* Deduplicate high-frequency /text snapshots. */
 } fmdx_receiver;
 
 static const char *setting(fmdx_receiver *r, const char *key) {
@@ -435,8 +436,11 @@ static void text_callback(rr_transport_t *t, enum rr_transport_event event,
                const char *value=dict_get(json,rds_fields[i].field,"");
                /* Forward only changes, never the entire 75ms state payload.
                 * The host/UI may choose to render these in a floating panel. */
-               if (*value)
-                  r->host.metadata(r->host.user,rds_fields[i].key,value);
+               if (strcmp(value,r->rds_last[i])) {
+                  g_strlcpy(r->rds_last[i],value,sizeof(r->rds_last[i]));
+                  r->host.metadata(r->host.user,rds_fields[i].key,
+                                   *value ? value : "-");
+               }
             }
          }
          const char *freq = dict_get(json, "freq", "");
