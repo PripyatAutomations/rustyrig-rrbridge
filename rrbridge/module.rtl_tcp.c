@@ -55,7 +55,7 @@ static bool parse_number(const char *s, uint64_t min, uint64_t max, uint64_t *ou
 }
 static bool supported(const char *mode) {
    return mode && (!strcasecmp(mode, "AM") || !strcasecmp(mode, "NFM") || !strcasecmp(mode, "FM") || !strcasecmp(mode, "USB") || !strcasecmp(mode, "LSB") ||
-                   !strcasecmp(mode, "CW"));
+                   !strcasecmp(mode, "CW") || !strcasecmp(mode, "IQ"));
 }
 static uint32_t be32(const uint8_t *p) {
    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -223,7 +223,7 @@ static bool rtl_caps(void *instance, rrp_sdr_capabilities_t *out) {
    out->rx_waterfall = false;
    out->rx_min_hz = r->minimum;
    out->rx_max_hz = r->maximum;
-   out->rx_modes = "AM NFM FM USB LSB CW";
+   out->rx_modes = "AM NFM FM USB LSB CW IQ";
    return true;
 }
 static bool rtl_start(void *instance) {
