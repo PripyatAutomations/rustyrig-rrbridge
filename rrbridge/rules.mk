@@ -107,6 +107,12 @@ test-rrbridge-kiwi-iq:
 	$(Q)${CC} ${CFLAGS} -I. -o ${BUILD_DIR}/rrbridge/test.kiwi_iq rrbridge/tests/kiwi_iq.c
 	@${BUILD_DIR}/rrbridge/test.kiwi_iq
 
+.PHONY: test-rrbridge-ubersdr-pcm4
+test-rrbridge-ubersdr-pcm4:
+	@mkdir -p ${BUILD_DIR}/rrbridge
+	$(Q)${CC} ${CFLAGS} -I. -o ${BUILD_DIR}/rrbridge/test.ubersdr_pcm4 rrbridge/tests/ubersdr_pcm4.c
+	@${BUILD_DIR}/rrbridge/test.ubersdr_pcm4
+
 .PHONY: test-rrbridge-ubersdr-audio
 test-rrbridge-ubersdr-audio:
 	@mkdir -p ${BUILD_DIR}/rrbridge
