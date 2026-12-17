@@ -42,12 +42,15 @@ int main(void) {
    assert(!uvar(one,1,&off,&value));
    assert(valid_rate(12000) && valid_rate(48000) && !valid_rate(12345));
    assert(valid_mode("USB") && valid_mode("cwl") && valid_mode("NFM") &&
+          valid_mode("AM") && valid_mode("SAM") &&
           valid_mode("CW") && !valid_mode("IQ"));
    int lo=0,hi=0;
    uber_passband("LSB",&lo,&hi);
    assert(lo==-2700 && hi==-100);
    uber_passband("USB",&lo,&hi);
    assert(lo==100 && hi==2700);
+   uber_passband("AM",&lo,&hi);
+   assert(lo==-4000 && hi==4000);
    uber_passband("CWN",&lo,&hi);
    assert(lo==-600 && hi==-100);
    uber r={0};
@@ -130,6 +133,17 @@ int main(void) {
    assert(received_n==G_N_ELEMENTS(samples));
    assert(calls==3 && largest==RRP_BRIDGE_MEDIA_SAMPLES);
    for (size_t i=0;i<received_n;i++) assert(received[i]==samples[i]);
+   /* Simulate stereo AM audio: downmix before the mono bridge IPC and
+    * preserve the 48k sample clock and bounded IPC packet size. */
+   received_n=calls=largest=0;
+   int16_t stereo[5760*2];
+   for (size_t i=0;i<5760;i++) {
+      stereo[2*i]=(int16_t)(i+100);
+      stereo[2*i+1]=(int16_t)(i-100);
+   }
+   uber_pcm_emit_stereo(&r,stereo,5760);
+   assert(received_n==5760 && calls==3 && largest==RRP_BRIDGE_MEDIA_SAMPLES);
+   for (size_t i=0;i<received_n;i++) assert(received[i]==(int16_t)i);
    puts("PASS: UberSDR v4 Opus metadata, signed-varint framing, mode/rate guards, bounded 5760-frame host PCM, monotonic watchdog, shared mode passbands, bounded native RF spectrum rows, confirmed retunes and nonfatal tune errors");
    return 0;
 }
