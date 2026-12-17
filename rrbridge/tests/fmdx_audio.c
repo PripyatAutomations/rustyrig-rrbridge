@@ -45,7 +45,7 @@ static void test_rds_metadata(void) {
    text_callback(NULL,RR_TRANSPORT_EVENT_MESSAGE,NULL,
                  (const uint8_t *)first,strlen(first),&state);
    assert(rds_updates==count); /* Polling identical state must be silent. */
-   const char *new_ps="{\"ps\":\"NEXT FM\"}";
+   const char *new_ps="{\"freq\":\"99.500\",\"pi\":\"ABCD\",\"ps\":\"NEXT FM\",\"rt0\":\"Live news\"}";
    text_callback(NULL,RR_TRANSPORT_EVENT_MESSAGE,NULL,
                  (const uint8_t *)new_ps,strlen(new_ps),&state);
    assert(rds_updates==count+1 && !strcmp(last_rds_key,"rds.ps") &&
