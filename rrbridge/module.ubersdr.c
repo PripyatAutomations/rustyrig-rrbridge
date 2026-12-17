@@ -226,6 +226,22 @@ static void uber_pcm_emit(uber *r,const int16_t *pcm,size_t frames) {
       off+=count;
    }
 }
+/* UberSDR may deliver two-channel demodulated Opus. Bridge audio IPC is
+ * mono, so fold stereo down safely; complex IQ/PCM uses its own framing
+ * and must never be passed through this path. */
+static void uber_pcm_emit_stereo(uber *r, const int16_t *interleaved, size_t frames) {
+   int16_t mono[RRP_BRIDGE_MEDIA_SAMPLES];
+   for (size_t off = 0; off < frames;) {
+      size_t count = MIN(frames - off, (size_t)RRP_BRIDGE_MEDIA_SAMPLES);
+      for (size_t i = 0; i < count; ++i) {
+         int32_t left = interleaved[2 * (off + i)];
+         int32_t right = interleaved[2 * (off + i) + 1];
+         mono[i] = (int16_t)((left + right) / 2);
+      }
+      if (r->host.audio_pcm16) r->host.audio_pcm16(r->host.user, mono, count, r->rate);
+      off += count;
+   }
+}
 static bool opus_frame(uber *r,const uint8_t *data,size_t len) {
    if (len<3 || len>UBER_MAX_FRAME || data[0]>3) return false;
    unsigned flags=data[0];
@@ -256,11 +272,9 @@ static bool opus_frame(uber *r,const uint8_t *data,size_t len) {
    int16_t pcm[5760*2];
    int frames=r->opus_decode(r->opus,data+off,(int)(len-off),pcm,5760,0);
    if (frames<=0 || frames>5760) return false;
-   /* The RustyRig bridge host currently accepts mono PCM. UberSDR's
-    * normal demodulation is mono; reject IQ/stereo here, never misinterpret
-    * interleaved stereo samples as a doubled mono stream. */
-   if (r->channels!=1) return false;
-   uber_pcm_emit(r,pcm,(size_t)frames);
+   if (r->channels == 1) uber_pcm_emit(r, pcm, (size_t)frames);
+   else if (r->channels == 2) uber_pcm_emit_stereo(r, pcm, (size_t)frames);
+   else return false;
    r->last_audio=mono_us();
    r->audio_packets++;
    r->decoded_samples+=(uint64_t)frames;
