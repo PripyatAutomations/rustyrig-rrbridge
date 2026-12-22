@@ -116,7 +116,7 @@ test-rrbridge-ubersdr-pcm4:
 .PHONY: test-rrbridge-ubersdr-audio
 test-rrbridge-ubersdr-audio:
 	@mkdir -p ${BUILD_DIR}/rrbridge
-	$(Q)${CC} ${MEDIA_CFLAGS} -Wno-unknown-warning-option -Wall -Wextra $(RR_WARNING_FLAGS) -I. -o ${BUILD_DIR}/rrbridge/test.ubersdr rrbridge/tests/ubersdr_audio.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS} ${BRIDGE_DLOPEN_LIB}
+	$(Q)${CC} ${MEDIA_CFLAGS} -Wno-unknown-warning-option -Wall -Wextra $(RR_WARNING_FLAGS) -I. -o ${BUILD_DIR}/rrbridge/test.ubersdr rrbridge/tests/ubersdr_audio.c -L. -Wl,-rpath,"${CURDIR}" -lrrprotocol -lrustyaxe ${MEDIA_LDFLAGS} ${BRIDGE_DLOPEN_LIB} -lz
 	@${BUILD_DIR}/rrbridge/test.ubersdr
 
 .PHONY: test-rrbridge-openwebrx

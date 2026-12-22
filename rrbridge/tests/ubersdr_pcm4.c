@@ -41,7 +41,7 @@ int main(void) {
    memset(&d,0,sizeof(d));
    n=packet(pkt,384000,0xb8,4); /* metadata + count + silence + escape invalid */
    assert(!uber_pcm4_decode(&d,pkt,n,out,16,&frames));
-   n=packet(pkt,384000,0x38,4); /* metadata + count, coded zero residuals */
+   n=packet(pkt,384000,0x28,4); /* metadata + count, coded zero residuals (not silence) */
    pkt[n++]=0; /* Rice k=0 */
    pkt[n++]=0; /* four unary zero residuals */
    assert(uber_pcm4_decode(&d,pkt,n,out,16,&frames));
@@ -53,6 +53,17 @@ int main(void) {
    assert(uber_pcm4_decode(&d,next,sizeof(next),out,16,&frames));
    for(size_t i=0;i<4;i++) assert(out[i]==0);
    assert(!uber_pcm4_decode(&d,next,sizeof(next)-1,out,16,&frames));
+   /* A silence packet has the silence flag and no coded payload. */
+   n=packet(pkt,384000,0x38,4);
+   assert(uber_pcm4_decode(&d,pkt,n,out,16,&frames));
+   assert(frames==2);
+   for (size_t i=0;i<4;i++) {
+      assert(out[i]==0);
+   }
+   saved=d;
+   pkt[n]=0;
+   assert(!uber_pcm4_decode(&d,pkt,n+1,out,16,&frames));
+   assert(!memcmp(&saved,&d,sizeof(d)));
    puts("PASS: UberSDR PCM4 native IQ 48/384k, Rice, escape, silence, delta and bounds");
    return 0;
 }
