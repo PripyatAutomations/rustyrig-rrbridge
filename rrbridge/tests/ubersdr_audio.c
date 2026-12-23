@@ -43,7 +43,8 @@ int main(void) {
    assert(valid_rate(12000) && valid_rate(48000) && !valid_rate(12345));
    assert(valid_mode("USB") && valid_mode("cwl") && valid_mode("NFM") &&
           valid_mode("AM") && valid_mode("SAM") &&
-          valid_mode("CW") && !valid_mode("IQ"));
+          valid_mode("CW") && valid_mode("IQ") &&
+          valid_mode("IQ384") && !valid_mode("IQ768"));
    int lo=0,hi=0;
    uber_passband("LSB",&lo,&hi);
    assert(lo==-2700 && hi==-100);
