@@ -56,10 +56,16 @@ int main(void) {
    assert(lo==-600 && hi==-100);
    uber r={0};
    uint8_t frame[]={0x02,0,0,0,0,0,0,0,0,0x80,0xf7,0x02,0x01,0x00};
-   /* Metadata: absolute timestamp, 48kHz uvarint, mono, 1-byte payload.
-    * With libopus available the decoder rejects the dummy payload safely. */
-   assert(!opus_frame(&r,frame,sizeof(frame)));
+   /* A one-byte Opus TOC can be a valid silence/DTX packet. Do not
+    * require a particular decoder's rejection of it. A metadata-only
+    * frame is unambiguously missing its payload on every platform. */
+   assert(!opus_frame(&r,frame,sizeof(frame)-1));
    assert(r.metadata && r.rate==48000 && r.channels==1);
+   assert(!r.audio_packets && !r.decoded_samples && !r.online);
+   /* Invalid framing must be rejected independently of decoder presence. */
+   assert(!opus_frame(&r,frame,8));
+   uint8_t bad_flags[]={4,0,0};
+   assert(!opus_frame(&r,bad_flags,sizeof(bad_flags)));
    close_decoder(&r);
    /* Same poll iteration can see PCM timestamp newer than its cached now. */
    r.online=true;r.last_audio=2000000;
