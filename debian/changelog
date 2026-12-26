@@ -1,3 +1,9 @@
+rustyrig-rrbridge (1.2.0-1) unstable; urgency=medium
+
+  * Coordinate the v1.2.0 RustyRig split-source release.
+
+ -- Pripyat Automations <dangerousdevices@istabpeople.com>  Sat, 26 Dec 2026 09:00:00 +0000
+
 rustyrig-rrbridge (1.0.9~split3) testing; urgency=medium
 
   * Route FM-DX Spectrum Graph polling and UberSDR session registration
